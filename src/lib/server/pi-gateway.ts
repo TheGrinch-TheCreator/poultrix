@@ -89,6 +89,8 @@ const ROUTES: readonly PiRoute[] = [
   { path: "/bypass/trough-check", upstream: "/api/bypass/trough-check", methods: POST, maintenance: true, timeoutMs: SLOW_MS },
   // Simulated trough reading from the dispensed estimate (trough_sim.py).
   { path: "/bypass/trough-sim", upstream: "/api/bypass/trough-sim", methods: POST, maintenance: true },
+  // Set compartment stock to 0 g (emptied) before a refill in the main app.
+  { path: "/bypass/inventory-clear", upstream: "/api/bypass/inventory-clear", methods: POST, maintenance: true },
   { path: "/bypass/schedule-test", upstream: "/api/bypass/schedule-test", methods: POST, maintenance: true },
   { path: "/bypass/schedule-test/cancel", upstream: "/api/bypass/schedule-test/cancel", methods: POST, maintenance: true },
   // Camera (MJPEG); the only route that accepts ?access_token=

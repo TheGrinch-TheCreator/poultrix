@@ -2492,7 +2492,7 @@ def bypass_status():
         lost_at=bypass_connection_lost_at
     with state_lock:
         relays=list(state.get("fans", [False]*4)) + [bool(state.get("led",False))] + list(state.get("heaters",[False]*2))[:1]
-    return jsonify(active=not bypass_paused,maintenanceAuthenticated=True,manualControlsPaused=bypass_paused,connectionLostAt=lost_at,expiresSeconds=remaining,overrides=overrides,readings=readings,readingsUpdatedAt=readings_at,relays=relays,simulation=simulation_snapshot(),manualStageHistory=_manual_history()[-5:],stageSession=stage_session_snapshot(),stagePreset=stage_preset_snapshot(),stageLibraryRevision=stage_library_revision(),schedule=current_schedule_status(),trough=_trough_status(),troughSim=_trough_sim_status())
+    return jsonify(active=not bypass_paused,maintenanceAuthenticated=True,manualControlsPaused=bypass_paused,connectionLostAt=lost_at,expiresSeconds=remaining,overrides=overrides,readings=readings,readingsUpdatedAt=readings_at,relays=relays,simulation=simulation_snapshot(),manualStageHistory=_manual_history()[-5:],stageSession=stage_session_snapshot(),stagePreset=stage_preset_snapshot(),stageLibraryRevision=stage_library_revision(),schedule=current_schedule_status(),trough=_trough_status(),troughSim=_trough_sim_status(),compartments=_compartments_status())
 
 STAGE_MANUAL_PATH = Path(__file__).with_name("stage_manual.json")
 STAGE_MANUAL_HISTORY = 20
@@ -4842,6 +4842,39 @@ def inventory_initialize():
         for i,kg in enumerate(amounts):data["compartments"][i]["estimatedGrams"]=round(kg*1000,1)
         _inventory_write(data)
         return jsonify(_inventory_snapshot(data))
+
+def _compartments_status():
+    """Compartment stock for the maintenance console."""
+    with inventory_lock:
+        data = _inventory_read()
+    names = {f["id"]: f["name"] for f in data["feeds"]}
+    return [{"id": c["id"], "feed": names.get(c["feedId"], c["feedId"]), "estimatedGrams": c.get("estimatedGrams")}
+            for c in data["compartments"]]
+
+
+@app.route("/api/bypass/inventory-clear", methods=["POST"])
+def bypass_inventory_clear():
+    """Set compartment 1, 2 or both to 0 g (emptied) so the main app's refill
+    starts from zero. Feed types and history are kept; the clear is recorded."""
+    if not bypass_authorized():
+        return jsonify(error="Unauthorized"), 403
+    chosen = (request.get_json(silent=True) or {}).get("compartments")
+    if (not isinstance(chosen, list) or not chosen or len(chosen) > 2 or len(set(chosen)) != len(chosen)
+            or any(type(c) is not int or c not in (1, 2) for c in chosen)):
+        return jsonify(error="Choose compartment 1, 2 or both"), 400
+    with inventory_lock:
+        data = _inventory_read()
+        for cid in sorted(chosen):
+            comp = data["compartments"][cid - 1]
+            previous = comp.get("estimatedGrams")
+            comp["estimatedGrams"] = 0.0
+            data["refills"].append({"compartment": cid, "kilograms": 0, "feedId": comp["feedId"],
+                                    "timestamp": utc_timestamp(), "event": "cleared",
+                                    "note": f"cleared to 0 g on the maintenance site (was {previous} g)"})
+        data["refills"] = data["refills"][-100:]
+        _inventory_write(data)
+    print(f"[AUDIT] compartments {sorted(chosen)} cleared to 0 g by {request_user()}", flush=True)
+    return jsonify(success=True, compartments=_compartments_status())
 
 # ============================================================
 # SYSTEM POWER (SPEC-system-power.md): owner-only safe reboot / power-off

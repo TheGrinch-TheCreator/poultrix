@@ -35,6 +35,8 @@ type BypassStatus = {
     commissioned: boolean; grams: number | null; reading: { valid: boolean; grams: number | null; reason: string | null };
   };
   /** Simulated trough reading (raspberry-pi/trough_sim.py); null grams while off. */
+  /** Feed compartment stock (feed_inventory.json); null grams = never set. */
+  compartments?: { id: number; feed: string; estimatedGrams: number | null }[];
   troughSim?: { enabled: boolean; grams: number | null; pouring: boolean; lastReset: string | null; lastRemovedGrams?: number | null };
 };
 const STAGES = ["STARTER", "GROWER", "FINISHER"] as const;
@@ -364,6 +366,20 @@ export function Console() {
       setMessage("enabled" in body
         ? (body.enabled ? "Trough simulation on: dispense to see it rise hole by hole." : "Trough simulation off: the real scale is shown again.")
         : "Simulated trough set to 0 g.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+      if (sessionExpired(error)) clearSession();
+    } finally { setBusy(false); }
+  }
+
+  async function clearCompartments(ids: number[]) {
+    const which = ids.length === 2 ? "compartments 1 and 2" : `compartment ${ids[0]}`;
+    if (!window.confirm(`Clear ${which} to 0 g?\n\nUse this after emptying the compartment. The main app will show 0 kg, ` +
+      "and the next refill there starts from zero. The feed type stays the same.")) return;
+    setBusy(true);
+    try {
+      await call("inventory-clear", { compartments: ids });
+      setMessage(`Cleared ${which} to 0 g. Log the refill on the main app's Feeding page.`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
       if (sessionExpired(error)) clearSession();
@@ -775,6 +791,28 @@ export function Console() {
                   </>
                 );
               })()}
+            </Card>
+
+            <Card>
+              <CardTitle>Feed compartments</CardTitle>
+              <p className="my-2 text-xs text-muted-foreground">
+                Set a compartment's recorded stock to 0 g after emptying it, then log the refill on the main app's Feeding page.
+              </p>
+              <ul className="mb-3 text-sm">
+                {(status?.compartments ?? []).map((c) => (
+                  <li key={c.id}>
+                    Compartment {c.id} · {c.feed} ·{" "}
+                    <span className="font-semibold tabular-nums">
+                      {c.estimatedGrams == null ? "not set" : `${(c.estimatedGrams / 1000).toFixed(2)} kg`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <div className="flex flex-wrap gap-2">
+                <button className={btn} disabled={busy} onClick={() => void clearCompartments([1])}>Clear compartment 1</button>
+                <button className={btn} disabled={busy} onClick={() => void clearCompartments([2])}>Clear compartment 2</button>
+                <button className={btn} disabled={busy} onClick={() => void clearCompartments([1, 2])}>Clear both</button>
+              </div>
             </Card>
 
             <AiHistoryCard token={token} onExpired={() => clearSession("Maintenance session expired or revoked. Enter the bypass password again.")} />
