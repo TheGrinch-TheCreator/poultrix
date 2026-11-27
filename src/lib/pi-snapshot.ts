@@ -1,12 +1,17 @@
 // One shared poller for live data: a single /api/pi/snapshot request every
 // 5 s while the tab is visible, paused while hidden. Every live hook reads
 // from it, which keeps a tab at ~17k Worker requests/day (free plan budget).
+// While feed gates move (feedingStatus.gatesMoving: a feed of ~10 s, a few a
+// day) it polls every 1.5 s, and for a few seconds after, so the trough can be
+// followed hole by hole; that adds only a handful of requests per feed.
 import { useEffect, useState } from "react";
 import { PiError, piJson } from "@/lib/pi-client";
 import type { AI, Hardware } from "@/lib/live-hardware";
 import type { WeightPayload } from "@/lib/live-weights";
 
 export const SNAPSHOT_POLL_MS = 5000;
+export const SNAPSHOT_FAST_POLL_MS = 1500;
+const FAST_TAIL_MS = 6000;
 
 export type PiSnapshot = {
   status: Hardware | null;
@@ -23,7 +28,10 @@ type State = { snapshot: PiSnapshot | null; error: PiError | null; updatedAt: nu
 let state: State = { snapshot: null, error: null, updatedAt: null };
 const listeners = new Set<() => void>();
 let subscribers = 0;
-let timer: ReturnType<typeof setInterval> | undefined;
+let timer: ReturnType<typeof setTimeout> | undefined;
+let polling = false;
+let generation = 0; // a stop/start mid-request must not leave two timer chains
+let fastUntil = 0;
 let inFlight: Promise<void> | null = null;
 
 function emit() {
@@ -41,6 +49,7 @@ export function refreshSnapshot(): Promise<void> {
     try {
       const snapshot = await piJson<PiSnapshot>("/snapshot");
       state = { snapshot, error: null, updatedAt: Date.now() };
+      if (snapshot?.feedingStatus?.["gatesMoving"] === true) fastUntil = Date.now() + FAST_TAIL_MS;
     } catch (error) {
       // Keep no stale data: an unreachable Pi must not look live.
       state = {
@@ -56,14 +65,24 @@ export function refreshSnapshot(): Promise<void> {
   return inFlight;
 }
 
+function schedule(run: number) {
+  if (!polling || run !== generation) return;
+  const delay = Date.now() < fastUntil ? SNAPSHOT_FAST_POLL_MS : SNAPSHOT_POLL_MS;
+  timer = setTimeout(() => {
+    void refreshSnapshot().finally(() => schedule(run));
+  }, delay);
+}
+
 function start() {
-  if (timer || !visible()) return;
-  void refreshSnapshot();
-  timer = setInterval(() => void refreshSnapshot(), SNAPSHOT_POLL_MS);
+  if (polling || !visible()) return;
+  polling = true;
+  const run = ++generation;
+  void refreshSnapshot().finally(() => schedule(run));
 }
 
 function stop() {
-  clearInterval(timer);
+  polling = false;
+  clearTimeout(timer);
   timer = undefined;
 }
 

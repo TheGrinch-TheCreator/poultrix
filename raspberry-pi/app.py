@@ -17,6 +17,7 @@ import json
 import stage_schedule
 import feeding_schedule
 import ai_votes
+import trough_sim
 
 
 # ============================================================
@@ -249,6 +250,14 @@ TROUGH_CAL_MAX_STDEV_COUNTS = 2100
 TROUGH_CHECK_TOLERANCE = 0.10
 trough_raw_samples = deque(maxlen=40)     # (monotonic, raw)
 trough_cal_lock = threading.Lock()
+# Maintenance trough simulation (trough_sim.py): while on, the trough weight
+# shown everywhere is the dispensed estimate, hole by hole. Independent of the
+# maintenance login (stays on until switched off); a Pi restart turns it off.
+trough_simulation = trough_sim.TroughSim()
+trough_sim_lock = threading.Lock()
+# Monotonic time the gates of the last feed / gate test finish moving (real
+# timing, simulation or not): the app polls faster while they move.
+gates_moving_until = 0.0
 
 
 def _load_trough_cal():
@@ -575,6 +584,11 @@ def process_message(message):
                     current["raw"] = int(parts[1])
                     if sensor == "troughWeight":
                         trough_raw_samples.append((time.monotonic(), current["raw"]))
+                        # Removal is judged from the change in raw counts, so it
+                        # works with or without the Pi calibration.
+                        with trough_sim_lock:
+                            if trough_simulation.observe_real(time.monotonic(), current["raw"] / TROUGH_REFERENCE_COUNTS_PER_GRAM):
+                                print("[TROUGH SIM] feed removed: simulated trough back to 0 g", flush=True)
                     current["status"] = parts[2]
                     current["weightGrams"] = float(parts[3]) if parts[2] == "ESTIMATED" and len(parts) >= 4 else None
                     current["missedReadings"] = 0
@@ -2454,7 +2468,7 @@ def bypass_status():
         lost_at=bypass_connection_lost_at
     with state_lock:
         relays=list(state.get("fans", [False]*4)) + [bool(state.get("led",False))] + list(state.get("heaters",[False]*2))[:1]
-    return jsonify(active=not bypass_paused,maintenanceAuthenticated=True,manualControlsPaused=bypass_paused,connectionLostAt=lost_at,expiresSeconds=remaining,overrides=overrides,readings=readings,readingsUpdatedAt=readings_at,relays=relays,simulation=simulation_snapshot(),manualStageHistory=_manual_history()[-5:],stageSession=stage_session_snapshot(),stagePreset=stage_preset_snapshot(),stageLibraryRevision=stage_library_revision(),schedule=current_schedule_status(),trough=_trough_status())
+    return jsonify(active=not bypass_paused,maintenanceAuthenticated=True,manualControlsPaused=bypass_paused,connectionLostAt=lost_at,expiresSeconds=remaining,overrides=overrides,readings=readings,readingsUpdatedAt=readings_at,relays=relays,simulation=simulation_snapshot(),manualStageHistory=_manual_history()[-5:],stageSession=stage_session_snapshot(),stagePreset=stage_preset_snapshot(),stageLibraryRevision=stage_library_revision(),schedule=current_schedule_status(),trough=_trough_status(),troughSim=_trough_sim_status())
 
 STAGE_MANUAL_PATH = Path(__file__).with_name("stage_manual.json")
 STAGE_MANUAL_HISTORY = 20
@@ -2933,6 +2947,80 @@ def bypass_trough_check():
         _save_trough_cal(trough_cal)
     print(f"[AUDIT] trough check {grams} g -> {cpg:.3f} counts/g by {request_user()}", flush=True)
     return jsonify(success=True, countsPerGram=round(cpg, 4), trough=_trough_status())
+
+
+def _trough_sim_status():
+    with trough_sim_lock:
+        return trough_simulation.snapshot(time.monotonic())
+
+
+@app.route("/api/bypass/trough-sim", methods=["POST"])
+def bypass_trough_sim():
+    """Switch the simulated trough reading: {enabled: bool} or {reset: true}."""
+    if not bypass_authorized():
+        return jsonify(error="Unauthorized"), 403
+    body = request.get_json(silent=True) or {}
+    enabled, reset = body.get("enabled"), body.get("reset")
+    if reset is True:
+        with trough_sim_lock:
+            if not trough_simulation.enabled:
+                return jsonify(error="The trough simulation is off"), 409
+            trough_simulation.reset(time.monotonic(), "manual")
+        action = "reset to 0"
+    elif type(enabled) is bool:
+        with trough_sim_lock:
+            if enabled:
+                trough_simulation.enable(time.monotonic())
+            else:
+                trough_simulation.disable()
+        action = "on" if enabled else "off"
+    else:
+        return jsonify(error="Send {enabled: true|false} or {reset: true}"), 400
+    print(f"[AUDIT] trough simulation {action} by {request_user()}", flush=True)
+    return jsonify(success=True, troughSim=_trough_sim_status())
+
+
+def trough_sim_on_message(message):
+    """Track gate movement and add each hole's estimated grams as the Arduino opens it."""
+    global gates_moving_until
+    now = time.monotonic()
+    try:
+        if message.startswith("FEED_GATE:"):
+            gate, event, duration = message.split(":", 1)[1].split(",")
+            pours = event == "STARTED"
+            if event == "STOPPED":
+                with trough_sim_lock:
+                    trough_simulation.stop(now)
+                    gates_moving_until = now
+                return
+            holes, hole = trough_sim.HOLES_PER_GATE, None
+            ms = int(duration)
+        elif message.startswith("BYPASS_ACK:GROUP:"):
+            args = message.split(":", 2)[2]
+            if args == "STOP":
+                with trough_sim_lock:
+                    trough_simulation.stop(now)
+                    gates_moving_until = now
+                return
+            gate, duration = args.split(",")
+            pours, holes, ms = True, trough_sim.HOLES_PER_GATE, int(duration)
+        elif message.startswith("BYPASS_ACK:HOLE:"):
+            gate, _hole, duration = message.split(":", 2)[2].split(",")
+            pours, holes, ms = True, 1, int(duration)
+        else:
+            return
+        if not pours:
+            return
+        gate = int(gate)
+        grams = trough_sim.hole_grams(ms / 1000, feeding_rates.get(gate), feeding_offsets.get(gate, 0.0))
+        with trough_sim_lock:
+            seconds = ms / 1000
+            gates_moving_until = max(gates_moving_until,
+                                     now + holes * seconds + (holes - 1) * trough_sim.HOLE_GAP_SECONDS)
+            if trough_simulation.enabled:
+                trough_simulation.add_holes(now, seconds, grams, holes)
+    except (ValueError, IndexError, TypeError):
+        pass
 
 
 @app.route("/api/bypass/action",methods=["POST"])
@@ -3477,6 +3565,10 @@ def feeding_status():
                   "events": list(feeding_events), "pending": feeding_pending}
     with state_lock:
         result["connected"] = bool(state["connected"])
+    with trough_sim_lock:
+        moving_until = gates_moving_until
+    result["gatesMoving"] = (time.monotonic() < moving_until
+                             or any(g.get("status") == "DISPENSING" for g in result["gates"].values()))
     try:
         status = automatic_feeding_status()
         result["automatic"] = {k: status[k] for k in ("enabled", "commissioned", "active", "lockedReason",
@@ -3682,6 +3774,20 @@ def get_feeding_weight():
         trough["status"] = "CALIBRATED"
     trough["feedingReading"] = trough_feeding_reading()
     maintenance_view = bypass_authorized()
+    with trough_sim_lock:
+        simulated_trough = trough_simulation.display(time.monotonic()) if trough_simulation.enabled else None
+    if connected and simulated_trough is not None:
+        if maintenance_view:
+            trough["actualWeightGrams"] = trough.get("weightGrams")
+            trough["actualRaw"] = trough.get("raw")
+            trough["troughSimulation"] = True
+        with trough_cal_lock:
+            zero, cpg = trough_cal.get("zeroRaw"), trough_cal.get("countsPerGram")
+        trough["weightGrams"] = simulated_trough
+        trough["status"] = "CALIBRATED"
+        trough["missedReadings"] = 0
+        if isinstance(zero, int) and isinstance(cpg, (int, float)):
+            trough["raw"] = int(round(zero + simulated_trough * cpg))
     with bypass_lock:
         if maintenance_view and bypass_token and time.monotonic() < bypass_expires:
             for key,record in (("hopper",hopper),("trough",trough)):
@@ -4399,6 +4505,7 @@ _original_process_message = process_message
 def process_message(message):
     global _history_last_environment
     _original_process_message(message)
+    trough_sim_on_message(message)
     if message.startswith("SENSOR_SOURCE:DHT22+LDR"):
         _history_last_environment = time.monotonic()
     if message.startswith("FEED_GATE:"):

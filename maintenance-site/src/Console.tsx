@@ -34,6 +34,8 @@ type BypassStatus = {
     raw: number | null; zeroRaw: number | null; countsPerGram: number | null; zeroAt: string | null; checkedAt: string | null;
     commissioned: boolean; grams: number | null; reading: { valid: boolean; grams: number | null; reason: string | null };
   };
+  /** Simulated trough reading (raspberry-pi/trough_sim.py); null grams while off. */
+  troughSim?: { enabled: boolean; grams: number | null; pouring: boolean; lastReset: string | null };
 };
 const STAGES = ["STARTER", "GROWER", "FINISHER"] as const;
 // Must match raspberry-pi/ai_votes.py (SIM_VOTES_MIN / SIM_VOTES_MAX / SIM_VOTES_DEFAULT).
@@ -348,6 +350,24 @@ export function Console() {
       setMessage(error instanceof Error ? error.message : String(error));
       if (sessionExpired(error)) clearSession();
     } finally { clearInterval(timer); setCountdown(0); setBusy(false); }
+  }
+
+  async function troughSim(body: { enabled: boolean } | { reset: true }) {
+    if ("enabled" in body && body.enabled && !window.confirm(
+      "Simulate the trough reading?\n\nStart with an EMPTY trough. From now on the main app shows the trough as the dispensed estimate, " +
+      "hole by hole, with a small wobble. When the real scale sees the feed taken out, it returns to 0 g.\n\n" +
+      "It stays on after you leave maintenance, until you turn it off here (or the Pi restarts). " +
+      "Automatic feeding decisions keep using the real scale.")) return;
+    setBusy(true);
+    try {
+      await call("trough-sim", body);
+      setMessage("enabled" in body
+        ? (body.enabled ? "Trough simulation on: dispense to see it rise hole by hole." : "Trough simulation off: the real scale is shown again.")
+        : "Simulated trough set to 0 g.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+      if (sessionExpired(error)) clearSession();
+    } finally { setBusy(false); }
   }
 
   async function toggleRelay(index: number) {
@@ -730,6 +750,27 @@ export function Console() {
                         Measuring… keep the trough still: <span className="tabular-nums">{countdown}</span> s
                       </p>
                     )}
+                    <div className="mt-4 border-t pt-3">
+                      <p className="text-sm font-semibold">Simulated trough reading</p>
+                      <p className="mb-2 text-xs text-muted-foreground">
+                        The main app shows the dispensed estimate hole by hole (gate model ÷ 5 per hole), with a small wobble.
+                        It returns to 0 g when the real scale sees the feed taken out (a drop of at least 50 g and half the amount).
+                      </p>
+                      <p className="mb-2 text-sm">
+                        {status?.troughSim?.enabled
+                          ? <>On · <span className="font-semibold tabular-nums">{status.troughSim.grams ?? 0} g</span>{status.troughSim.pouring ? " · pouring" : ""}
+                              {status.troughSim.lastReset === "feed_removed" ? " · last reset: feed removed" : ""}</>
+                          : "Off · the main app shows the real scale"}
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {status?.troughSim?.enabled
+                          ? <>
+                              <button className={btn} disabled={busy} onClick={() => void troughSim({ enabled: false })}>Stop simulating</button>
+                              <button className={btn} disabled={busy} onClick={() => void troughSim({ reset: true })}>Set to 0 g</button>
+                            </>
+                          : <button className={btn} disabled={busy} onClick={() => void troughSim({ enabled: true })}>Simulate trough reading</button>}
+                      </div>
+                    </div>
                   </>
                 );
               })()}

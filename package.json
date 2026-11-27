@@ -14,6 +14,7 @@
     "test:stage-schedule": "python -m unittest discover -s tests/stage-schedule -v",
     "test:auto-feeding": "python -m unittest discover -s tests/auto-feeding -v",
     "test:ai-votes": "python -m unittest discover -s tests/ai-votes -v",
+    "test:trough-sim": "python -m unittest discover -s tests/trough-sim -v",
     "build:maintenance": "vite build --config maintenance-site/vite.config.ts",
     "deploy:maintenance": "npm run build:maintenance && npx wrangler deploy -c maintenance-site/wrangler.jsonc"
   },

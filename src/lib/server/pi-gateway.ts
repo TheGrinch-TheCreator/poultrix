@@ -87,6 +87,8 @@ const ROUTES: readonly PiRoute[] = [
   // Trough calibration takes 10 readings at 2 s each (SPEC-auto-feeding A2).
   { path: "/bypass/trough-zero", upstream: "/api/bypass/trough-zero", methods: POST, maintenance: true, timeoutMs: SLOW_MS },
   { path: "/bypass/trough-check", upstream: "/api/bypass/trough-check", methods: POST, maintenance: true, timeoutMs: SLOW_MS },
+  // Simulated trough reading from the dispensed estimate (trough_sim.py).
+  { path: "/bypass/trough-sim", upstream: "/api/bypass/trough-sim", methods: POST, maintenance: true },
   { path: "/bypass/schedule-test", upstream: "/api/bypass/schedule-test", methods: POST, maintenance: true },
   { path: "/bypass/schedule-test/cancel", upstream: "/api/bypass/schedule-test/cancel", methods: POST, maintenance: true },
   // Camera (MJPEG); the only route that accepts ?access_token=
