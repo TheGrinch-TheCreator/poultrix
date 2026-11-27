@@ -35,7 +35,7 @@ type BypassStatus = {
     commissioned: boolean; grams: number | null; reading: { valid: boolean; grams: number | null; reason: string | null };
   };
   /** Simulated trough reading (raspberry-pi/trough_sim.py); null grams while off. */
-  troughSim?: { enabled: boolean; grams: number | null; pouring: boolean; lastReset: string | null };
+  troughSim?: { enabled: boolean; grams: number | null; pouring: boolean; lastReset: string | null; lastRemovedGrams?: number | null };
 };
 const STAGES = ["STARTER", "GROWER", "FINISHER"] as const;
 // Must match raspberry-pi/ai_votes.py (SIM_VOTES_MIN / SIM_VOTES_MAX / SIM_VOTES_DEFAULT).
@@ -754,12 +754,13 @@ export function Console() {
                       <p className="text-sm font-semibold">Simulated trough reading</p>
                       <p className="mb-2 text-xs text-muted-foreground">
                         The main app shows the dispensed estimate hole by hole (gate model ÷ 5 per hole), with a small wobble.
-                        It returns to 0 g when the real scale sees the feed taken out (a drop of at least 50 g and half the amount).
+                        When the real scale drops suddenly (a container taken out), it goes down by the poured holes that best match the drop; taking out almost everything returns it to 0 g.
                       </p>
                       <p className="mb-2 text-sm">
                         {status?.troughSim?.enabled
                           ? <>On · <span className="font-semibold tabular-nums">{status.troughSim.grams ?? 0} g</span>{status.troughSim.pouring ? " · pouring" : ""}
-                              {status.troughSim.lastReset === "feed_removed" ? " · last reset: feed removed" : ""}</>
+                              {status.troughSim.lastReset === "feed_removed" || status.troughSim.lastReset === "emptied"
+                            ? ` · last removal: −${Math.round(status.troughSim.lastRemovedGrams ?? 0)} g${status.troughSim.lastReset === "emptied" ? " (emptied)" : ""}` : ""}</>
                           : "Off · the main app shows the real scale"}
                       </p>
                       <div className="flex flex-wrap gap-2">

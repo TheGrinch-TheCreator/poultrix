@@ -587,8 +587,10 @@ def process_message(message):
                         # Removal is judged from the change in raw counts, so it
                         # works with or without the Pi calibration.
                         with trough_sim_lock:
-                            if trough_simulation.observe_real(time.monotonic(), current["raw"] / TROUGH_REFERENCE_COUNTS_PER_GRAM):
-                                print("[TROUGH SIM] feed removed: simulated trough back to 0 g", flush=True)
+                            removed = trough_simulation.observe_real(time.monotonic(), current["raw"] / TROUGH_REFERENCE_COUNTS_PER_GRAM)
+                            if removed:
+                                print(f"[TROUGH SIM] feed removed: -{removed:.1f} g, now "
+                                      f"{trough_simulation.value(time.monotonic()):.1f} g", flush=True)
                     current["status"] = parts[2]
                     current["weightGrams"] = float(parts[3]) if parts[2] == "ESTIMATED" and len(parts) >= 4 else None
                     current["missedReadings"] = 0
@@ -2992,6 +2994,11 @@ def trough_sim_on_message(message):
                 with trough_sim_lock:
                     trough_simulation.stop(now)
                     gates_moving_until = now
+                return
+            if event == "COMPLETED":
+                with trough_sim_lock:
+                    trough_simulation.finish(now)
+                    gates_moving_until = min(gates_moving_until, now)
                 return
             holes, hole = trough_sim.HOLES_PER_GATE, None
             ms = int(duration)

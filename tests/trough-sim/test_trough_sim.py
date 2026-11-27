@@ -25,11 +25,11 @@ def sim():
     return s
 
 
-def feed_real(s, start, grams, count=6, step=2.0):
-    """Real readings every 2 s; returns the time after the last one and whether it reset."""
-    t, removed = start, False
+def feed_real(s, start, grams, count=30, step=2.0):
+    """Real readings every 2 s; returns the time after the last one and the grams removed."""
+    t, removed = start, 0.0
     for _ in range(count):
-        removed = s.observe_real(t, grams) or removed
+        removed += s.observe_real(t, grams)
         t += step
     return t, removed
 
@@ -87,40 +87,97 @@ class Display(unittest.TestCase):
 
 
 class Removal(unittest.TestCase):
-    def poured(self):
+    def poured(self, feeds=1):
+        """`feeds` feeds of 5 × 31.4 g (157 g each), the last done at 9 s + 20 s per extra feed."""
         s = sim()
-        s.add_holes(0.0, 1.0, 31.4)      # 157 g, done at 9 s
-        return s
+        for k in range(feeds):
+            s.add_holes(20.0 * k, 1.0, 31.4)
+        return s, 20.0 * (feeds - 1) + 14.0
 
-    def test_removing_the_feed_returns_to_zero(self):
-        s = self.poured()
-        t, removed = feed_real(s, 14.0, 150.0)
-        self.assertFalse(removed)
+    def test_removing_everything_returns_to_zero(self):
+        s, t = self.poured()
+        t, removed = feed_real(s, t, 150.0)
+        self.assertEqual(removed, 0.0)
         t, removed = feed_real(s, t, 10.0)
-        self.assertTrue(removed)
+        self.assertAlmostEqual(removed, 157.0)
         self.assertEqual(s.display(t), 0.0)
-        self.assertEqual(s.last_reset, "feed_removed")
+        self.assertEqual(s.last_reset, "emptied")
 
-    def test_scale_jitter_does_not_reset(self):
-        s = self.poured()
+    def test_removing_one_container_of_two(self):
+        s, t = self.poured(feeds=2)                 # 314 g in two containers
+        t, _ = feed_real(s, t, 300.0)
+        t, removed = feed_real(s, t, 170.0)         # scale says 130 g came out
+        self.assertAlmostEqual(removed, 157.0)      # one whole container (5 holes)
+        self.assertAlmostEqual(s.value(t), 157.0)
+        t, removed = feed_real(s, t, 30.0)          # then the other one
+        self.assertAlmostEqual(removed, 157.0)
+        self.assertEqual(s.display(t), 0.0)
+
+    def test_removing_one_hole_container(self):
+        s, t = self.poured()                        # one container under each hole
+        t, _ = feed_real(s, t, 160.0)
+        t, removed = feed_real(s, t, 128.0)         # one 31.4 g container out
+        self.assertAlmostEqual(removed, 31.4)
+        self.assertAlmostEqual(s.value(t), 125.6)
+        t, removed = feed_real(s, t, 66.0)          # two more out
+        self.assertAlmostEqual(removed, 62.8)
+        self.assertAlmostEqual(s.value(t), 62.8)
+
+    def test_one_drop_counts_once(self):
+        s, t = self.poured(feeds=2)
+        t, _ = feed_real(s, t, 300.0)
+        t, removed = feed_real(s, t, 150.0, count=40)
+        self.assertAlmostEqual(removed, 157.0)
+        self.assertAlmostEqual(s.value(t), 157.0)
+
+    def test_scale_jitter_does_not_remove(self):
+        s, t = self.poured()
         rng = random.Random(3)
-        t = 14.0
-        for _ in range(60):
-            self.assertFalse(s.observe_real(t, 150 + rng.uniform(-14, 14)))
+        for _ in range(200):
+            self.assertEqual(s.observe_real(t, 150 + rng.uniform(-14, 14)), 0.0)
             t += 2
         self.assertAlmostEqual(s.value(t), 157.0)
 
-    def test_no_reset_while_pouring(self):
+    def test_slow_drift_does_not_remove(self):
+        s, t = self.poured()
+        for k in range(1800):                       # 100 g down over an hour
+            self.assertEqual(s.observe_real(t, 150 - k * 100 / 1800), 0.0)
+            t += 2
+        self.assertAlmostEqual(s.value(t), 157.0)
+
+    def test_no_removal_while_pouring(self):
         s = sim()
         s.add_holes(0.0, 1.0, 31.4)
         t, _ = feed_real(s, 0.0, 200.0, count=3)
-        _, removed = feed_real(s, t, 0.0, count=3)   # still within pours + settle
-        self.assertFalse(removed)
+        _, removed = feed_real(s, t, 0.0, count=3)  # still within pours + settle
+        self.assertEqual(removed, 0.0)
+
+    def test_gradual_lift_counts_once(self):
+        s, t = self.poured(feeds=2)                 # 314 g
+        t, _ = feed_real(s, t, 300.0)
+        removed = 0.0
+        for grams in (260, 220, 180):               # container lifted over 3 readings
+            removed += s.observe_real(t, grams); t += 2
+        t, more = feed_real(s, t, 150.0)
+        self.assertAlmostEqual(removed + more, 157.0)
+        self.assertAlmostEqual(s.value(t), 157.0)
+
+    def test_hand_press_is_not_a_removal(self):
+        s, t = self.poured()
+        t, _ = feed_real(s, t, 150.0)
+        t, removed = feed_real(s, t, 60.0, count=4)  # brief dip...
+        t, more = feed_real(s, t, 150.0)             # ...then back
+        self.assertEqual(removed + more, 0.0)
+        self.assertAlmostEqual(s.value(t), 157.0)
 
     def test_manual_reset(self):
-        s = self.poured()
+        s, _ = self.poured()
         s.reset(20.0, "manual")
         self.assertEqual(s.value(20.0), 0.0)
+
+    def test_closest_subset(self):
+        self.assertEqual(trough_sim.closest_subset([31.4] * 5, 70), {0, 1})
+        self.assertEqual(sum([157, 31.4, 31.4][i] for i in trough_sim.closest_subset([157, 31.4, 31.4], 140)), 157)
 
 
 class SerialHook(unittest.TestCase):
@@ -147,6 +204,13 @@ class SerialHook(unittest.TestCase):
     def test_feed_start_pours_five_holes(self):
         self.send("FEED_GATE:2,STARTED,1000")
         self.assertAlmostEqual(self.ns["trough_simulation"].value(100), feeding_schedule.gate_grams(1.0, 177.0, -10.1))
+
+    def test_completed_counts_every_hole_even_if_late(self):
+        self.send("FEED_GATE:2,STARTED,1000")
+        self.clock[0] = 8.0                          # Arduino finished before the Pi's timing
+        self.send("FEED_GATE:2,COMPLETED,1000")
+        self.send("FEED_GATE:2,STOPPED,1000")
+        self.assertAlmostEqual(self.ns["trough_simulation"].value(8.0), 166.9)
 
     def test_completed_does_not_add_again(self):
         self.send("FEED_GATE:2,STARTED,1000")
