@@ -356,7 +356,7 @@ export function Console() {
     if ("enabled" in body && body.enabled && !window.confirm(
       "Simulate the trough reading?\n\nStart with an EMPTY trough. From now on the main app shows the trough as the dispensed estimate, " +
       "hole by hole, with a small wobble. When the real scale sees the feed taken out, it returns to 0 g.\n\n" +
-      "It stays on after you leave maintenance, until you turn it off here (or the Pi restarts). " +
+      "It stays on after you leave maintenance and after a Pi restart, until you turn it off here. " +
       "Automatic feeding decisions keep using the real scale.")) return;
     setBusy(true);
     try {

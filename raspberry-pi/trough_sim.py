@@ -73,14 +73,17 @@ class TroughSim:
         self.empty_real = []    # real readings while the simulated trough is empty
         self.empty_level = None # median of those: the scale's empty-trough level
         self.rng = rng or random.Random()
+        self.revision = 0       # bumped on every change worth saving (to_dict)
 
     # ---- switching -------------------------------------------------
     def enable(self, now):
         self.enabled = True
+        self.revision += 1
         self.reset(now, "enabled")
 
     def disable(self):
         self.enabled = False
+        self.revision += 1
         self.portions, self.pours = [], []
         self.watch_from = None
 
@@ -90,6 +93,7 @@ class TroughSim:
         self.real = []
         self.pending = None
         self.last_reset = reason
+        self.revision += 1
 
     # ---- dispensing ------------------------------------------------
     def add_holes(self, now, hole_seconds, grams_per_hole, holes=HOLES_PER_GATE):
@@ -132,7 +136,10 @@ class TroughSim:
         self._settle(now)
 
     def _settle(self, now):
-        self.portions += [[p[3], p[2]] for p in self.pours if p[1] <= now]
+        done = [[p[3], p[2]] for p in self.pours if p[1] <= now]
+        if done:
+            self.portions += done
+            self.revision += 1
         self.pours = [p for p in self.pours if p[1] > now]
 
     def pouring(self, now):
@@ -202,6 +209,7 @@ class TroughSim:
         removed = sum(self.portions[i][1] for i in chosen)
         self.portions = [p for i, p in enumerate(self.portions) if i not in chosen]
         self.last_reset = "feed_removed"
+        self.revision += 1
         self.last_removed = round(removed, 1)
         return removed
 
@@ -211,6 +219,31 @@ class TroughSim:
         grams = [g for _, g in self.portions]
         hole = statistics.median(grams)
         return closest_subset(grams, drop - (ROUND_UP_AT - 0.5) * hole)
+
+    # ---- saving across Pi restarts ----------------------------------
+    def to_dict(self):
+        """What survives a restart: the switch, the holes in the trough (only
+        finished pours: a restart stops a running feed), the empty level."""
+        return {"enabled": self.enabled, "portions": [list(p) for p in self.portions],
+                "batch": self.batch, "emptyLevel": self.empty_level,
+                "lastReset": self.last_reset, "lastRemovedGrams": self.last_removed}
+
+    def load_dict(self, data, now):
+        """Restore to_dict() output; removal watching resumes from `now`."""
+        if not isinstance(data, dict) or type(data.get("enabled")) is not bool:
+            return False
+        portions = [[int(b), float(g)] for b, g in data.get("portions") or []
+                    if isinstance(g, (int, float)) and g > 0]
+        level = data.get("emptyLevel")
+        self.enabled = data["enabled"]
+        self.portions = portions if self.enabled else []
+        self.pours, self.real, self.pending, self.empty_real = [], [], None, []
+        self.batch = int(data.get("batch") or 0)
+        self.empty_level = float(level) if isinstance(level, (int, float)) else None
+        self.last_reset = data.get("lastReset")
+        self.last_removed = data.get("lastRemovedGrams")
+        self.watch_from = now if self.portions else None
+        return True
 
     def snapshot(self, now):
         return {"enabled": self.enabled, "grams": round(self.value(now), 1) if self.enabled else None,

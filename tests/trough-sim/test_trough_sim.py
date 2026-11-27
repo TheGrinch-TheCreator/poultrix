@@ -5,6 +5,7 @@ app.py needs the Pi hardware).
 Run: python -m unittest discover -s tests/trough-sim -v
 """
 import ast
+import json
 import pathlib
 import random
 import sys
@@ -197,6 +198,58 @@ class Removal(unittest.TestCase):
  
 
 
+class Restart(unittest.TestCase):
+    """The simulation is saved (to_dict) and restored after a Pi restart."""
+
+    def restarted(self, s):
+        data = json.loads(json.dumps(s.to_dict()))    # through the JSON file
+        new = trough_sim.TroughSim(rng=random.Random(2))
+        self.assertTrue(new.load_dict(data, 5000.0))  # new process: new monotonic clock
+        return new
+
+    def test_stays_on_with_the_feed_in_the_trough(self):
+        s = sim()
+        feed_real(s, -100.0, 10.0, count=10)
+        s.add_holes(0.0, 1.0, 31.4)
+        s.value(20.0)
+        new = self.restarted(s)
+        self.assertTrue(new.enabled)
+        self.assertAlmostEqual(new.value(5000.0), 157.0)
+        self.assertEqual(new.empty_level, 10.0)
+        t, removed = feed_real(new, 5000.0, 160.0)    # removal still works after restart
+        t, removed = feed_real(new, t, 128.0)
+        self.assertAlmostEqual(removed, 31.4)
+        new.add_holes(t, 1.0, 31.4)                   # a new feed adds on top
+        self.assertAlmostEqual(new.value(t + 20), 125.6 + 157.0)
+
+    def test_running_feed_keeps_only_finished_holes(self):
+        s = sim()
+        s.add_holes(0.0, 1.0, 31.4)
+        s.value(4.5)                                  # holes 1-2 done, 3 pouring
+        self.assertAlmostEqual(self.restarted(s).value(5000.0), 62.8)
+
+    def test_stays_off(self):
+        s = sim()
+        s.disable()
+        new = self.restarted(s)
+        self.assertFalse(new.enabled)
+        new.add_holes(0.0, 1.0, 31.4)
+        self.assertEqual(new.value(100.0), 0.0)
+
+    def test_revision_moves_only_on_changes(self):
+        s = sim()
+        first = s.revision
+        feed_real(s, -100.0, 10.0, count=10)          # empty readings: no save
+        self.assertEqual(s.revision, first)
+        s.add_holes(0.0, 1.0, 31.4)
+        s.value(20.0)
+        self.assertGreater(s.revision, first)
+
+    def test_bad_file_is_ignored(self):
+        self.assertFalse(trough_sim.TroughSim().load_dict({"enabled": "yes"}, 0.0))
+        self.assertFalse(trough_sim.TroughSim().load_dict(None, 0.0))
+
+
 class SerialHook(unittest.TestCase):
     """trough_sim_on_message from app.py with the real gate model."""
 
@@ -206,8 +259,10 @@ class SerialHook(unittest.TestCase):
         tree = ast.parse(source)
         fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "trough_sim_on_message")
         cls.clock = [0.0]
+        cls.saves = []
         cls.ns = {"time": type("T", (), {"monotonic": staticmethod(lambda: cls.clock[0])}),
                   "trough_sim": trough_sim, "trough_sim_lock": threading.Lock(), "gates_moving_until": 0.0,
+                  "trough_sim_save_locked": lambda: cls.saves.append(1),
                   "feeding_rates": {1: 174.5, 2: 177.0}, "feeding_offsets": {1: -12.1, 2: -10.1}}
         exec(compile(ast.Module([fn], []), "app.py", "exec"), cls.ns)
 
@@ -255,6 +310,13 @@ class SerialHook(unittest.TestCase):
         self.clock[0] = 3.0
         self.send("FEED_GATE:2,STOPPED,1000")
         self.assertEqual(self.ns["gates_moving_until"], 3.0)
+
+    def test_feed_end_and_stop_are_saved(self):
+        self.saves.clear()
+        self.send("FEED_GATE:2,STARTED,1000")
+        self.send("FEED_GATE:2,COMPLETED,1000")
+        self.send("BYPASS_ACK:GROUP:STOP")
+        self.assertEqual(len(self.saves), 2)
 
     def test_other_messages_ignored(self):
         self.send("BYPASS_ACK:RELAY:1,1")

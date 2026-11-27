@@ -252,9 +252,30 @@ trough_raw_samples = deque(maxlen=40)     # (monotonic, raw)
 trough_cal_lock = threading.Lock()
 # Maintenance trough simulation (trough_sim.py): while on, the trough weight
 # shown everywhere is the dispensed estimate, hole by hole. Independent of the
-# maintenance login (stays on until switched off); a Pi restart turns it off.
+# maintenance login: it stays on until switched off, also across Pi restarts
+# (saved to trough_sim.json on every change).
+TROUGH_SIM_PATH = Path(__file__).with_name("trough_sim.json")
 trough_simulation = trough_sim.TroughSim()
 trough_sim_lock = threading.Lock()
+try:
+    trough_simulation.load_dict(json.loads(TROUGH_SIM_PATH.read_text(encoding="utf-8")), time.monotonic())
+except (OSError, ValueError, TypeError):
+    pass
+trough_sim_saved_revision = trough_simulation.revision
+
+
+def trough_sim_save_locked():
+    """Write trough_sim.json if the simulation changed. Call with trough_sim_lock held."""
+    global trough_sim_saved_revision
+    if trough_simulation.revision == trough_sim_saved_revision:
+        return
+    try:
+        tmp = TROUGH_SIM_PATH.with_name(TROUGH_SIM_PATH.name + ".tmp")
+        tmp.write_text(json.dumps(trough_simulation.to_dict(), indent=2), encoding="utf-8")
+        os.replace(tmp, TROUGH_SIM_PATH)
+        trough_sim_saved_revision = trough_simulation.revision
+    except OSError as error:
+        print(f"[TROUGH SIM] could not save {TROUGH_SIM_PATH.name}: {error}", flush=True)
 # Monotonic time the gates of the last feed / gate test finish moving (real
 # timing, simulation or not): the app polls faster while they move.
 gates_moving_until = 0.0
@@ -591,6 +612,7 @@ def process_message(message):
                             if removed:
                                 print(f"[TROUGH SIM] feed removed: -{removed:.1f} g, now "
                                       f"{trough_simulation.value(time.monotonic()):.1f} g", flush=True)
+                            trough_sim_save_locked()
                     current["status"] = parts[2]
                     current["weightGrams"] = float(parts[3]) if parts[2] == "ESTIMATED" and len(parts) >= 4 else None
                     current["missedReadings"] = 0
@@ -2968,6 +2990,7 @@ def bypass_trough_sim():
             if not trough_simulation.enabled:
                 return jsonify(error="The trough simulation is off"), 409
             trough_simulation.reset(time.monotonic(), "manual")
+            trough_sim_save_locked()
         action = "reset to 0"
     elif type(enabled) is bool:
         with trough_sim_lock:
@@ -2975,6 +2998,7 @@ def bypass_trough_sim():
                 trough_simulation.enable(time.monotonic())
             else:
                 trough_simulation.disable()
+            trough_sim_save_locked()
         action = "on" if enabled else "off"
     else:
         return jsonify(error="Send {enabled: true|false} or {reset: true}"), 400
@@ -2994,11 +3018,13 @@ def trough_sim_on_message(message):
                 with trough_sim_lock:
                     trough_simulation.stop(now)
                     gates_moving_until = now
+                    trough_sim_save_locked()
                 return
             if event == "COMPLETED":
                 with trough_sim_lock:
                     trough_simulation.finish(now)
                     gates_moving_until = min(gates_moving_until, now)
+                    trough_sim_save_locked()
                 return
             holes, hole = trough_sim.HOLES_PER_GATE, None
             ms = int(duration)
@@ -3008,6 +3034,7 @@ def trough_sim_on_message(message):
                 with trough_sim_lock:
                     trough_simulation.stop(now)
                     gates_moving_until = now
+                    trough_sim_save_locked()
                 return
             gate, duration = args.split(",")
             pours, holes, ms = True, trough_sim.HOLES_PER_GATE, int(duration)
