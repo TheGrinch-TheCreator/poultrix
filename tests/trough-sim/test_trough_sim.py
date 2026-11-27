@@ -94,24 +94,41 @@ class Removal(unittest.TestCase):
             s.add_holes(20.0 * k, 1.0, 31.4)
         return s, 20.0 * (feeds - 1) + 14.0
 
+    def test_scale_back_at_empty_level_is_zero(self):
+        s = sim()
+        t, _ = feed_real(s, -100.0, 10.0, count=10)   # empty trough reads 10 g
+        s.add_holes(0.0, 1.0, 31.4)
+        t, _ = feed_real(s, 14.0, 160.0)
+        t, removed = feed_real(s, t, 20.0)            # only 140 g drop, but back at empty
+        self.assertAlmostEqual(removed, 157.0)
+        self.assertEqual(s.display(t), 0.0)
+
     def test_removing_everything_returns_to_zero(self):
         s, t = self.poured()
         t, removed = feed_real(s, t, 150.0)
         self.assertEqual(removed, 0.0)
-        t, removed = feed_real(s, t, 10.0)
+        t, removed = feed_real(s, t, -5.0)            # 155 g drop: all 5 holes
         self.assertAlmostEqual(removed, 157.0)
         self.assertEqual(s.display(t), 0.0)
         self.assertEqual(s.last_reset, "emptied")
 
-    def test_removing_one_container_of_two(self):
-        s, t = self.poured(feeds=2)                 # 314 g in two containers
-        t, _ = feed_real(s, t, 300.0)
-        t, removed = feed_real(s, t, 170.0)         # scale says 130 g came out
-        self.assertAlmostEqual(removed, 157.0)      # one whole container (5 holes)
-        self.assertAlmostEqual(s.value(t), 157.0)
-        t, removed = feed_real(s, t, 30.0)          # then the other one
-        self.assertAlmostEqual(removed, 157.0)
-        self.assertEqual(s.display(t), 0.0)
+    def test_four_of_five_containers_leaves_one_hole(self):
+        s, t = self.poured()
+        t, _ = feed_real(s, t, 160.0)
+        t, removed = feed_real(s, t, 30.0)          # 130 g drop: 4 containers (scale reads low)
+        self.assertAlmostEqual(removed, 125.6)
+        self.assertAlmostEqual(s.value(t), 31.4)
+        self.assertEqual(s.last_reset, "feed_removed")
+
+    def test_one_container_reading_high_is_one_hole(self):
+        s, t = self.poured()                        # 45 g holes as in the farm test
+        s.reset(t, "manual"); s.add_holes(t, 1.359, 45.0); t += 14
+        t, _ = feed_real(s, t, 215.0)
+        t, removed = feed_real(s, t, 145.0)         # scale says 70 g
+        self.assertAlmostEqual(removed, 45.0)
+        t, removed = feed_real(s, t, 70.0)          # two more out (scale says 75 g)
+        self.assertAlmostEqual(removed, 90.0)
+        self.assertAlmostEqual(s.value(t), 90.0)
 
     def test_removing_one_hole_container(self):
         s, t = self.poured()                        # one container under each hole
@@ -126,7 +143,7 @@ class Removal(unittest.TestCase):
     def test_one_drop_counts_once(self):
         s, t = self.poured(feeds=2)
         t, _ = feed_real(s, t, 300.0)
-        t, removed = feed_real(s, t, 150.0, count=40)
+        t, removed = feed_real(s, t, 150.0, count=40)   # 150 g: 5 holes (4.8 -> 5)
         self.assertAlmostEqual(removed, 157.0)
         self.assertAlmostEqual(s.value(t), 157.0)
 
@@ -153,14 +170,14 @@ class Removal(unittest.TestCase):
         self.assertEqual(removed, 0.0)
 
     def test_gradual_lift_counts_once(self):
-        s, t = self.poured(feeds=2)                 # 314 g
+        s, t = self.poured(feeds=2)                 # 314 g, 10 holes
         t, _ = feed_real(s, t, 300.0)
         removed = 0.0
-        for grams in (260, 220, 180):               # container lifted over 3 readings
+        for grams in (280, 260, 240):               # two containers lifted over 3 readings
             removed += s.observe_real(t, grams); t += 2
-        t, more = feed_real(s, t, 150.0)
-        self.assertAlmostEqual(removed + more, 157.0)
-        self.assertAlmostEqual(s.value(t), 157.0)
+        t, more = feed_real(s, t, 240.0)
+        self.assertAlmostEqual(removed + more, 62.8)
+        self.assertAlmostEqual(s.value(t), 251.2)
 
     def test_hand_press_is_not_a_removal(self):
         s, t = self.poured()
@@ -177,7 +194,7 @@ class Removal(unittest.TestCase):
 
     def test_closest_subset(self):
         self.assertEqual(trough_sim.closest_subset([31.4] * 5, 70), {0, 1})
-        self.assertEqual(sum([157, 31.4, 31.4][i] for i in trough_sim.closest_subset([157, 31.4, 31.4], 140)), 157)
+ 
 
 
 class SerialHook(unittest.TestCase):

@@ -754,7 +754,7 @@ export function Console() {
                       <p className="text-sm font-semibold">Simulated trough reading</p>
                       <p className="mb-2 text-xs text-muted-foreground">
                         The main app shows the dispensed estimate hole by hole (gate model ÷ 5 per hole), with a small wobble.
-                        When the real scale drops suddenly (a container taken out), it goes down by the poured holes that best match the drop; taking out almost everything returns it to 0 g.
+                        One container per hole: when the real scale drops (containers taken out), it goes down by that many holes; taking them all out returns it to 0 g.
                       </p>
                       <p className="mb-2 text-sm">
                         {status?.troughSim?.enabled
