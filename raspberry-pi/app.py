@@ -2991,7 +2991,7 @@ def bypass_trough_sim():
             if not trough_simulation.enabled:
                 return jsonify(error="Turn the trough simulation on first"), 409
             try:
-                trough_simulation.set_preset(body["preset"])
+                trough_simulation.set_preset(body["preset"], time.monotonic())
             except ValueError as error:
                 return jsonify(error=str(error)), 400
             trough_sim_save_locked()
@@ -3614,6 +3614,10 @@ def feeding_status():
         moving_until = gates_moving_until
     result["gatesMoving"] = (time.monotonic() < moving_until
                              or any(g.get("status") == "DISPENSING" for g in result["gates"].values()))
+    with trough_sim_lock:
+        # The trough may change any moment (feed due to be put in by hand):
+        # the app polls faster, like while gates move.
+        result["troughChanging"] = trough_simulation.changing(time.monotonic())
     try:
         status = automatic_feeding_status()
         result["automatic"] = {k: status[k] for k in ("enabled", "commissioned", "active", "lockedReason",

@@ -3,7 +3,9 @@
 // from it, which keeps a tab at ~17k Worker requests/day (free plan budget).
 // While feed gates move (feedingStatus.gatesMoving: a feed of ~10 s, a few a
 // day) it polls every 1.5 s, and for a few seconds after, so the trough can be
-// followed hole by hole; that adds only a handful of requests per feed.
+// followed hole by hole; that adds only a handful of requests per feed. The
+// same while feedingStatus.troughChanging (feed about to be put in by hand,
+// at most 5 minutes).
 import { useEffect, useState } from "react";
 import { PiError, piJson } from "@/lib/pi-client";
 import type { AI, Hardware } from "@/lib/live-hardware";
@@ -49,7 +51,8 @@ export function refreshSnapshot(): Promise<void> {
     try {
       const snapshot = await piJson<PiSnapshot>("/snapshot");
       state = { snapshot, error: null, updatedAt: Date.now() };
-      if (snapshot?.feedingStatus?.["gatesMoving"] === true) fastUntil = Date.now() + FAST_TAIL_MS;
+      if (snapshot?.feedingStatus?.["gatesMoving"] === true || snapshot?.feedingStatus?.["troughChanging"] === true)
+        fastUntil = Date.now() + FAST_TAIL_MS;
     } catch (error) {
       // Keep no stale data: an unreachable Pi must not look live.
       state = {

@@ -42,6 +42,12 @@ STEP_MIN_GRAMS = 30.0           # a sudden change smaller than this is noise
 STEP_MIN_PORTION = 0.6          # ...and a drop must be at least 60 % of the smallest portion
 ROUND_UP_AT = 0.65              # 1.6 holes' worth of drop = 1 hole, 1.7 = 2
 PRESET_MIN_FRACTION = 0.4       # a rise of 40 % of the preset (the scale is ~30 % off) applies it
+RISE_RECENT = 3                 # a preset's rise: median of the last 3 readings (6 s)...
+RISE_BASE = 8                   # ...against the median of up to 8 readings before them (at least 3)
+RISE_CONFIRM = 2                # ...still up 2 readings later: add the preset (~6-8 s after the feed goes in)
+DROP_CONFIRM = 4                # a drop is confirmed 4 readings after it is seen...
+DROP_SETTLED = 5                # ...measured on the median of the last 5 readings (a hand press that lifted cancels)
+PRESET_FAST_SECONDS = 300       # changing() is True this long after a preset is set (the app polls faster)
 PRESET_MAX_GRAMS = 5000.0
 MAX_OFFLINE_EAT_SECONDS = 7 * 86400
 NOISE_GRAMS = 1.5               # wobble: ±(NOISE_GRAMS + NOISE_FRACTION × value)
@@ -88,6 +94,7 @@ class TroughSim:
         self.empty_real = []    # real readings while the simulated trough is empty
         self.empty_level = None # median of those: the scale's empty-trough level
         self.preset = None      # grams to add when feed is put in by hand
+        self.preset_at = None   # monotonic time the preset was set
         self.last_added = None  # grams of the last preset applied
         self.eat_rate = 0.0     # g/s the birds eat
         self.eat_at = None      # monotonic time eating was last applied
@@ -108,21 +115,32 @@ class TroughSim:
         self.preset = None
 
     def reset(self, now, reason):
+        # The real readings are kept: a preset right after "Set to 0 g" can
+        # compare against them at once.
         self.portions, self.pours = [], []
         self.watch_from = None
-        self.real = []
         self.pending = None
         self.last_reset = reason
         self.revision += 1
 
-    def set_preset(self, grams):
+    def set_preset(self, grams, now=None):
         """Grams to add once the real scale sees feed put in (None cancels)."""
         if grams is not None and (isinstance(grams, bool) or not isinstance(grams, (int, float))
                                   or not 0 < grams <= PRESET_MAX_GRAMS):
             raise ValueError(f"Preset must be 1-{PRESET_MAX_GRAMS:.0f} g")
         self.preset = None if grams is None else round(float(grams), 1)
+        self.preset_at = now
         self.pending = None
         self.revision += 1
+
+    def changing(self, now):
+        """True while the trough may change any moment: a preset waiting (for
+        PRESET_FAST_SECONDS after it was set) or a change being confirmed."""
+        if not self.enabled:
+            return False
+        if self.pending is not None:
+            return True
+        return self.preset is not None and self.preset_at is not None and now - self.preset_at < PRESET_FAST_SECONDS
 
     def set_eat_rate(self, now, rate):
         """Birds eat `rate` g/s from now on (eating so far uses the old rate)."""
@@ -220,14 +238,18 @@ class TroughSim:
         if grams is None:
             return 0.0
         self._settle(now)
-        if self.enabled and not self.portions and not self.pours:
+        if self.enabled and not self.portions and not self.pours and self.preset is None and self.pending is None:
+            # Learn the empty level only while nothing is due to go in: with a
+            # preset waiting, the rise IS the feed (it must not become "empty").
             self.empty_real = (self.empty_real + [grams])[-REAL_WINDOW:]
             self.empty_level = statistics.median(self.empty_real)
         if not self.enabled or self.pours or (self.watch_from is not None and now < self.watch_from):
             self.real, self.pending = [], None
             return 0.0
         self.real = (self.real + [(now, grams)])[-3 * REAL_WINDOW:]
-        if len(self.real) < 2 * REAL_WINDOW or not (self.portions or self.preset):
+        if self.preset and (self.pending is None or self.pending["kind"] == "rise"):
+            return self._watch_rise()
+        if len(self.real) < 2 * REAL_WINDOW or not self.portions:
             return 0.0
         after = statistics.median(g for _, g in self.real[-REAL_WINDOW:])
         earlier = self.real[:-REAL_WINDOW]
@@ -236,25 +258,17 @@ class TroughSim:
         if self.pending is None:
             # Measure from the lower (drop) / higher (rise) of the two windows
             # before, so the end of a short spike is not taken for a change.
-            if self.portions and min(levels) - after >= self._drop_threshold():
+            if min(levels) - after >= self._drop_threshold():
                 self.pending = {"kind": "drop", "level": min(levels), "readings": 0}
-            elif self.preset and after - max(levels) >= self._rise_threshold():
-                self.pending = {"kind": "rise", "level": max(levels), "readings": 0}
             return 0.0
-        # Wait one more window so the whole change has happened.
+        # Wait until the whole 8-reading window is past the drop.
         self.pending["readings"] += 1
-        if self.pending["readings"] < REAL_WINDOW:
+        if self.pending["readings"] < DROP_CONFIRM:
             return 0.0
-        kind, level = self.pending["kind"], self.pending["level"]
+        level = self.pending["level"]
         self.pending = None
+        after = statistics.median(g for _, g in self.real[-DROP_SETTLED:])
         self.real = self.real[-REAL_WINDOW:]
-        if kind == "rise":
-            if self.preset and after - level >= self._rise_threshold():
-                self.batch += 1
-                self.portions.append([self.batch, self.preset])
-                self.last_added, self.preset = self.preset, None
-                self.revision += 1
-            return 0.0
         drop = level - after
         if not self.portions or drop < self._drop_threshold():
             return 0.0  # it came back: a hand on the trough, not a removal
@@ -275,6 +289,32 @@ class TroughSim:
         self.revision += 1
         self.last_removed = round(removed, 1)
         return removed
+
+    def _watch_rise(self):
+        """A preset waits for feed put in by hand: a quick rise (median of the
+        last RISE_RECENT readings vs the readings before them), still up
+        RISE_CONFIRM readings later. Returns 0 (nothing is removed)."""
+        if len(self.real) < RISE_RECENT + 3:
+            return 0.0
+        recent = statistics.median(g for _, g in self.real[-RISE_RECENT:])
+        if self.pending is None:
+            base = statistics.median(g for _, g in self.real[-RISE_RECENT - RISE_BASE:-RISE_RECENT])
+            if recent - base >= self._rise_threshold():
+                self.pending = {"kind": "rise", "level": base, "readings": 0}
+            return 0.0
+        self.pending["readings"] += 1
+        if self.pending["readings"] < RISE_CONFIRM:
+            return 0.0
+        level = self.pending["level"]
+        self.pending = None
+        if recent - level >= self._rise_threshold():
+            self.batch += 1
+            self.portions.append([self.batch, self.preset])
+            self.last_added, self.preset = self.preset, None
+            self.empty_real = []  # keep empty_level from before the hand fill
+            self.real = self.real[-RISE_RECENT:]  # judge later drops from the new level
+            self.revision += 1
+        return 0.0
 
     def _drop_threshold(self):
         return max(STEP_MIN_GRAMS, STEP_MIN_PORTION * min(g for _, g in self.portions)) if self.portions else STEP_MIN_GRAMS

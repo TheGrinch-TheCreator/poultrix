@@ -263,6 +263,52 @@ class Preset(unittest.TestCase):
         self.assertEqual(s.last_added, 300.0)
         self.assertNotEqual(s.display(t), 300.0)      # wobbles like a scale
 
+    def test_preset_is_added_within_four_readings(self):
+        s = sim()
+        t, _ = feed_real(s, 0.0, 10.0, count=6)
+        s.set_preset(300, t)
+        added_after = None
+        for k in range(1, 10):
+            s.observe_real(t, 250.0); t += 2
+            if s.last_added and added_after is None:
+                added_after = k
+        self.assertLessEqual(added_after, 4)          # about 6-8 s after the feed goes in
+        self.assertAlmostEqual(s.value(t), 300.0)
+
+    def test_set_to_zero_keeps_the_scale_history(self):
+        s = sim()
+        t, _ = feed_real(s, 0.0, 10.0, count=6)
+        s.reset(t, "manual")
+        s.set_preset(300, t)
+        t, _ = feed_real(s, t, 250.0, count=4)        # no 32 s wait after "Set to 0 g"
+        self.assertAlmostEqual(s.value(t), 300.0)
+
+    def test_brief_bump_is_not_the_preset(self):
+        s = sim()
+        t, _ = feed_real(s, 0.0, 10.0, count=6)
+        s.set_preset(300, t)
+        t, _ = feed_real(s, t, 250.0, count=2)        # a knock for 4 s...
+        t, _ = feed_real(s, t, 10.0, count=10)        # ...then back
+        self.assertEqual(s.value(t), 0.0)
+        self.assertEqual(s.preset, 300.0)
+
+    def test_changing_flag_for_fast_polling(self):
+        s = sim()
+        self.assertFalse(s.changing(0.0))
+        s.set_preset(300, 0.0)
+        self.assertTrue(s.changing(10.0))
+        self.assertFalse(s.changing(400.0))           # waiting longer than 5 min: normal polling
+        s.set_preset(None, 400.0)
+        self.assertFalse(s.changing(401.0))
+
+    def test_preset_does_not_move_the_empty_level(self):
+        s = sim()
+        t, _ = feed_real(s, 0.0, 10.0)                # empty trough reads 10 g
+        s.set_preset(300)
+        t, _ = feed_real(s, t, 300.0)
+        self.assertAlmostEqual(s.value(t), 300.0)
+        self.assertEqual(s.empty_level, 10.0)         # not the level with the 300 g in
+
     def test_preset_adds_to_what_is_shown(self):
         s = sim()
         feed_real(s, -100.0, 10.0, count=10)
