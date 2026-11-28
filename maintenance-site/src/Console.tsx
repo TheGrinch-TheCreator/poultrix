@@ -37,7 +37,11 @@ type BypassStatus = {
   /** Simulated trough reading (raspberry-pi/trough_sim.py); null grams while off. */
   /** Feed compartment stock (feed_inventory.json); null grams = never set. */
   compartments?: { id: number; feed: string; estimatedGrams: number | null }[];
-  troughSim?: { enabled: boolean; grams: number | null; pouring: boolean; lastReset: string | null; lastRemovedGrams?: number | null };
+  troughSim?: {
+    enabled: boolean; grams: number | null; pouring: boolean; lastReset: string | null; lastRemovedGrams?: number | null;
+    /** Grams waiting to be added once the real scale sees feed put in by hand. */
+    preset?: number | null; lastAddedGrams?: number | null; eatGramsPerHour?: number;
+  };
 };
 const STAGES = ["STARTER", "GROWER", "FINISHER"] as const;
 // Must match raspberry-pi/ai_votes.py (SIM_VOTES_MIN / SIM_VOTES_MAX / SIM_VOTES_DEFAULT).
@@ -354,18 +358,22 @@ export function Console() {
     } finally { clearInterval(timer); setCountdown(0); setBusy(false); }
   }
 
-  async function troughSim(body: { enabled: boolean } | { reset: true }) {
+  const [presetText, setPresetText] = useState("300");
+  async function troughSim(body: { enabled: boolean } | { reset: true } | { preset: number | null }) {
     if ("enabled" in body && body.enabled && !window.confirm(
       "Simulate the trough reading?\n\nStart with an EMPTY trough. From now on the main app shows the trough as the dispensed estimate, " +
       "hole by hole, with a small wobble. When the real scale sees the feed taken out, it returns to 0 g.\n\n" +
-      "It stays on after you leave maintenance and after a Pi restart, until you turn it off here. " +
-      "Automatic feeding decisions keep using the real scale.")) return;
+      "It stays on after you leave maintenance and after a Pi restart, until you turn it off here.\n\n" +
+      "While it is on, feeding uses it: each session dispenses only what the trough lacks, and the birds eat it " +
+      "at the flock's planned daily amount.")) return;
     setBusy(true);
     try {
       await call("trough-sim", body);
       setMessage("enabled" in body
         ? (body.enabled ? "Trough simulation on: dispense to see it rise hole by hole." : "Trough simulation off: the real scale is shown again.")
-        : "Simulated trough set to 0 g.");
+        : "preset" in body
+          ? (body.preset == null ? "Preset cancelled." : `Preset ${body.preset} g: put the feed in the trough; the main app adds it when the scale sees it.`)
+          : "Simulated trough set to 0 g.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
       if (sessionExpired(error)) clearSession();
@@ -787,6 +795,35 @@ export function Console() {
                             </>
                           : <button className={btn} disabled={busy} onClick={() => void troughSim({ enabled: true })}>Simulate trough reading</button>}
                       </div>
+                      {status?.troughSim?.enabled && (() => {
+                        const sim = status.troughSim;
+                        const grams = Number(presetText);
+                        const valid = Number.isFinite(grams) && grams > 0 && grams <= 5000;
+                        return (
+                          <div className="mt-3">
+                            <p className="text-sm font-medium">Preset feed put in by hand</p>
+                            <p className="mb-2 text-xs text-muted-foreground">
+                              Enter the grams you will put in the trough. The main app keeps showing the current amount until the real scale sees
+                              the feed go in (a rise of at least 40 % of it), then adds this amount.
+                              {sim.eatGramsPerHour ? ` The birds eat it at about ${Math.round(sim.eatGramsPerHour)} g per hour.` : ""}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <input type="number" min="1" max="5000" step="1" aria-label="Preset grams" className={inputClass + " w-28"}
+                                value={presetText} onChange={(event) => setPresetText(event.target.value)} />
+                              <span className="text-sm">g</span>
+                              <button className={btn} disabled={busy || !valid} onClick={() => void troughSim({ preset: Math.round(grams) })}>Set preset</button>
+                              {sim.preset != null && (
+                                <button className={btn} disabled={busy} onClick={() => void troughSim({ preset: null })}>Cancel preset</button>
+                              )}
+                            </div>
+                            <p role="status" className="mt-2 text-sm">
+                              {sim.preset != null
+                                ? <>Waiting for <span className="font-semibold tabular-nums">{Math.round(sim.preset)} g</span> to be put in…</>
+                                : sim.lastAddedGrams != null ? `Last preset added: ${Math.round(sim.lastAddedGrams)} g` : "No preset waiting"}
+                            </p>
+                          </div>
+                        );
+                      })()}
                     </div>
                   </>
                 );

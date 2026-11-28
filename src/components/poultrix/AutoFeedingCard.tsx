@@ -18,8 +18,14 @@ type AutomaticStatus = {
   today: FeedingSessionRecord[];
   faultStreak: number;
   fullMarginGrams: number;
+  /** top_up: sessions dispense only what the trough lacks for one session. */
+  mode?: "rough_check" | "top_up";
   manualRunning?: boolean;
 };
+
+type FeedNowResult =
+  | { status: "starting"; grams: number; targetGrams: number; troughGrams: number | null }
+  | { status: "confirm"; troughGrams: number; targetGrams: number; message: string };
 
 const RESULT_LABEL: Record<FeedingSessionRecord["result"], string> = {
   dispensed: "Fed",
@@ -40,17 +46,36 @@ export function AutoFeedingCard() {
   // Feed now (owner, 2026-11-26): one session amount while automatic feeding is off.
   async function feedNow() {
     if (!data?.targetGrams) return;
+    const topUp = data.mode === "top_up";
     if (
-      !window.confirm(`Feed now?
-
-The Pi dispenses one session amount (${grams(data.targetGrams)}) for the confirmed stage, even if the trough still has feed.`)
+      !window.confirm(
+        topUp
+          ? `Feed now?\n\nThe Pi tops the trough up to one session amount (${grams(data.targetGrams)}) for the confirmed stage.`
+          : `Feed now?\n\nThe Pi dispenses one session amount (${grams(data.targetGrams)}) for the confirmed stage, even if the trough still has feed.`,
+      )
     )
       return;
     setBusy(true);
     setMessage(null);
     try {
-      await piJson("/feeding/feed-now", { body: {} });
-      setMessage("Feeding now… The result shows under Today when it finishes.");
+      let result = await piJson<FeedNowResult>("/feeding/feed-now", { body: {} });
+      if (result.status === "confirm") {
+        // The trough already holds a session: dispense the full amount only if confirmed.
+        if (
+          !window.confirm(
+            `${result.message}\n\nThe trough already has enough for this session. Dispense the full ${grams(result.targetGrams)} anyway?`,
+          )
+        ) {
+          setMessage(`Not fed: the trough already has ${grams(result.troughGrams)}.`);
+          return;
+        }
+        result = await piJson<FeedNowResult>("/feeding/feed-now", { body: { full: true } });
+      }
+      setMessage(
+        result.status === "starting" && result.grams < result.targetGrams
+          ? `Feeding ${grams(result.grams)} now (the trough already has ${grams(result.troughGrams)})… The result shows under Today when it finishes.`
+          : "Feeding now… The result shows under Today when it finishes.",
+      );
       reload();
     } catch (cause) {
       setMessage(piErrorMessage(cause));
@@ -104,7 +129,9 @@ The Pi dispenses one session amount (${grams(data.targetGrams)}) for the confirm
             {data.lockedReason
               ? "Locked until the supervised feeding test is passed on the farm."
               : data.active
-                ? `Each session dispenses the full amount (${grams(data.targetGrams)}) unless the trough already holds more than ${grams((data.targetGrams ?? 0) + data.fullMarginGrams)}.`
+                ? data.mode === "top_up"
+                  ? `Each session tops the trough up to the session amount (${grams(data.targetGrams)}): it dispenses only what the trough lacks.`
+                  : `Each session dispenses the full amount (${grams(data.targetGrams)}) unless the trough already holds more than ${grams((data.targetGrams ?? 0) + data.fullMarginGrams)}.`
                 : data.disabledReason
                   ? `Off: ${reasonText(data.disabledReason)}.`
                   : "Off."}

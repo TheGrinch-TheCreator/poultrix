@@ -201,10 +201,10 @@ class Removal(unittest.TestCase):
 class Restart(unittest.TestCase):
     """The simulation is saved (to_dict) and restored after a Pi restart."""
 
-    def restarted(self, s):
-        data = json.loads(json.dumps(s.to_dict()))    # through the JSON file
+    def restarted(self, s, now=20.0, wall=1_000_000.0, down=0.0):
+        data = json.loads(json.dumps(s.to_dict(now, wall)))   # through the JSON file
         new = trough_sim.TroughSim(rng=random.Random(2))
-        self.assertTrue(new.load_dict(data, 5000.0))  # new process: new monotonic clock
+        self.assertTrue(new.load_dict(data, 5000.0, wall + down))  # new process: new monotonic clock
         return new
 
     def test_stays_on_with_the_feed_in_the_trough(self):
@@ -225,8 +225,7 @@ class Restart(unittest.TestCase):
     def test_running_feed_keeps_only_finished_holes(self):
         s = sim()
         s.add_holes(0.0, 1.0, 31.4)
-        s.value(4.5)                                  # holes 1-2 done, 3 pouring
-        self.assertAlmostEqual(self.restarted(s).value(5000.0), 62.8)
+        self.assertAlmostEqual(self.restarted(s, now=4.5).value(5000.0), 62.8)  # holes 1-2 done, 3 pouring
 
     def test_stays_off(self):
         s = sim()
@@ -248,6 +247,95 @@ class Restart(unittest.TestCase):
     def test_bad_file_is_ignored(self):
         self.assertFalse(trough_sim.TroughSim().load_dict({"enabled": "yes"}, 0.0))
         self.assertFalse(trough_sim.TroughSim().load_dict(None, 0.0))
+
+
+class Preset(unittest.TestCase):
+    """A preset is added once the real scale sees feed put in by hand."""
+
+    def test_preset_waits_for_the_feed_then_adds(self):
+        s = sim()
+        s.set_preset(300)
+        t, _ = feed_real(s, 0.0, 10.0)                # empty trough: still 0 g
+        self.assertEqual(s.display(t), 0.0)
+        t, _ = feed_real(s, t, 250.0)                 # 300 g put in (scale says 240 g)
+        self.assertAlmostEqual(s.value(t), 300.0)
+        self.assertIsNone(s.preset)
+        self.assertEqual(s.last_added, 300.0)
+        self.assertNotEqual(s.display(t), 300.0)      # wobbles like a scale
+
+    def test_preset_adds_to_what_is_shown(self):
+        s = sim()
+        feed_real(s, -100.0, 10.0, count=10)
+        s.add_holes(0.0, 1.0, 10.0)                   # 50 g dispensed
+        t, _ = feed_real(s, 14.0, 60.0)
+        s.set_preset(300)
+        t, _ = feed_real(s, t, 330.0)
+        self.assertAlmostEqual(s.value(t), 350.0)
+
+    def test_small_rise_or_noise_does_not_apply(self):
+        s = sim()
+        s.set_preset(300)
+        rng = random.Random(4)
+        t = 0.0
+        for _ in range(100):
+            s.observe_real(t, 10 + rng.uniform(-30, 30)); t += 2
+        t, _ = feed_real(s, t, 80.0)                  # +70 g: not the 300 g preset
+        self.assertEqual(s.value(t), 0.0)
+        self.assertEqual(s.preset, 300.0)
+
+    def test_preset_container_can_be_removed(self):
+        s = sim()
+        t, _ = feed_real(s, 0.0, 10.0)
+        s.set_preset(300)
+        t, _ = feed_real(s, t, 300.0)
+        t, removed = feed_real(s, t, 10.0)
+        self.assertAlmostEqual(removed, 300.0)
+        self.assertEqual(s.display(t), 0.0)
+
+    def test_bad_preset(self):
+        for bad in (0, -5, 6000, True, "300"):
+            with self.assertRaises(ValueError):
+                sim().set_preset(bad)
+
+    def test_preset_survives_restart(self):
+        s = sim()
+        s.set_preset(300)
+        new = trough_sim.TroughSim()
+        new.load_dict(s.to_dict(0.0, 0.0), 0.0, 0.0)
+        self.assertEqual(new.preset, 300.0)
+
+
+class Eating(unittest.TestCase):
+    def test_birds_eat_at_the_planned_rate(self):
+        s = sim()
+        s.set_eat_rate(0.0, trough_sim.eat_rate_per_second(630.0))   # 7 Grower birds: 630 g/day
+        s.add_holes(0.0, 1.0, 31.4)                                    # 157 g
+        # Eating starts when hole 1 lands (1 s) and the trough is never empty.
+        self.assertAlmostEqual(s.value(9.0 + 4 * 3600), 157.0 - 630.0 / 86400 * (4 * 3600 + 8), places=1)
+        self.assertEqual(s.value(9.0 + 24 * 3600), 0.0)                 # all eaten
+
+    def test_oldest_feed_goes_first(self):
+        s = sim()
+        s.add_holes(0.0, 1.0, 10.0, holes=1)
+        s.add_holes(5.0, 1.0, 20.0, holes=1)
+        s.value(10.0)
+        s.set_eat_rate(10.0, 1.0)                                      # 1 g/s
+        s.value(25.0)
+        self.assertEqual([round(g, 1) for _, g in s.portions], [15.0])
+
+    def test_eating_while_the_pi_was_off(self):
+        s = sim()
+        s.set_eat_rate(0.0, 0.01)                                      # 36 g/h
+        s.add_holes(0.0, 1.0, 20.0)                                    # 100 g
+        data = s.to_dict(10.0, 1000.0)
+        new = trough_sim.TroughSim()
+        new.load_dict(data, 50.0, 1000.0 + 3600)                       # back after an hour
+        self.assertAlmostEqual(new.value(50.0), 100.0 - 36.0 - 0.01 * 9, places=1)  # eating from 1 s to the save at 10 s
+
+    def test_rate_from_daily_grams(self):
+        self.assertAlmostEqual(trough_sim.eat_rate_per_second(86400), 1.0)
+        for bad in (None, 0, -1, True):
+            self.assertEqual(trough_sim.eat_rate_per_second(bad), 0.0)
 
 
 class SerialHook(unittest.TestCase):

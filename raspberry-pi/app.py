@@ -258,7 +258,7 @@ TROUGH_SIM_PATH = Path(__file__).with_name("trough_sim.json")
 trough_simulation = trough_sim.TroughSim()
 trough_sim_lock = threading.Lock()
 try:
-    trough_simulation.load_dict(json.loads(TROUGH_SIM_PATH.read_text(encoding="utf-8")), time.monotonic())
+    trough_simulation.load_dict(json.loads(TROUGH_SIM_PATH.read_text(encoding="utf-8")), time.monotonic(), time.time())
 except (OSError, ValueError, TypeError):
     pass
 trough_sim_saved_revision = trough_simulation.revision
@@ -271,7 +271,7 @@ def trough_sim_save_locked():
         return
     try:
         tmp = TROUGH_SIM_PATH.with_name(TROUGH_SIM_PATH.name + ".tmp")
-        tmp.write_text(json.dumps(trough_simulation.to_dict(), indent=2), encoding="utf-8")
+        tmp.write_text(json.dumps(trough_simulation.to_dict(time.monotonic(), time.time()), indent=2), encoding="utf-8")
         os.replace(tmp, TROUGH_SIM_PATH)
         trough_sim_saved_revision = trough_simulation.revision
     except OSError as error:
@@ -2980,12 +2980,23 @@ def _trough_sim_status():
 
 @app.route("/api/bypass/trough-sim", methods=["POST"])
 def bypass_trough_sim():
-    """Switch the simulated trough reading: {enabled: bool} or {reset: true}."""
+    """Switch the simulated trough reading: {enabled: bool}, {reset: true}, or
+    {preset: grams|null} (added once the real scale sees feed put in by hand)."""
     if not bypass_authorized():
         return jsonify(error="Unauthorized"), 403
     body = request.get_json(silent=True) or {}
     enabled, reset = body.get("enabled"), body.get("reset")
-    if reset is True:
+    if "preset" in body:
+        with trough_sim_lock:
+            if not trough_simulation.enabled:
+                return jsonify(error="Turn the trough simulation on first"), 409
+            try:
+                trough_simulation.set_preset(body["preset"])
+            except ValueError as error:
+                return jsonify(error=str(error)), 400
+            trough_sim_save_locked()
+        action = f"preset {body['preset']} g" if body["preset"] is not None else "preset cancelled"
+    elif reset is True:
         with trough_sim_lock:
             if not trough_simulation.enabled:
                 return jsonify(error="The trough simulation is off"), 409
@@ -3001,7 +3012,7 @@ def bypass_trough_sim():
             trough_sim_save_locked()
         action = "on" if enabled else "off"
     else:
-        return jsonify(error="Send {enabled: true|false} or {reset: true}"), 400
+        return jsonify(error="Send {enabled: true|false}, {reset: true} or {preset: grams|null}"), 400
     print(f"[AUDIT] trough simulation {action} by {request_user()}", flush=True)
     return jsonify(success=True, troughSim=_trough_sim_status())
 
@@ -4245,7 +4256,8 @@ def automatic_feeding_status():
             "next": due["next"], "today": [r for r in sessions if r.get("date") == today.isoformat()],
             "last": sessions[-1] if sessions else None,
             "faultStreak": feeding_schedule.fault_streak(sessions),
-            "mode": "rough_check", "fullMarginGrams": feeding_schedule.FULL_MARGIN_GRAMS,
+            "mode": "top_up" if simulated_trough_grams() is not None else "rough_check",
+            "fullMarginGrams": feeding_schedule.FULL_MARGIN_GRAMS,
             "manualRunning": manual_feed_running.is_set()}
 
 
@@ -4281,9 +4293,12 @@ def _wait_feed_job(timeout):
     return "fault", "Feeding job did not finish in time"
 
 
-def run_feeding_session(slot, now, manual=False):
+def run_feeding_session(slot, now, manual=False, full=False):
     """One scheduled session, or a manual Feed now (manual=True: recorded as
-    manual, never skipped for a full trough). Returns the final record."""
+    manual, never skipped for a full trough). With the trough simulation on,
+    a session dispenses only what the simulated trough lacks (top-up); a Feed
+    now with full=True (the person confirmed) dispenses the whole session
+    amount anyway. Returns the final record."""
     with feed_config_lock:
         config = _read_feed_config()
     with state_lock:
@@ -4296,6 +4311,8 @@ def run_feeding_session(slot, now, manual=False):
     def record(result, reason, trough=None, dispensed=0, **extra):
         if manual:
             extra["manual"] = True
+        if base.get("simulated"):
+            extra["troughSimulated"] = True  # trough values from the maintenance trough simulation
         rec = feeding_schedule.make_record(base["now"], slot, base["stage"], target, trough, dispensed, result, reason, **extra)
         _put_session(rec)
         print(f"[FEED {'MANUAL' if manual else 'AUTO'}] {slot} {result}: {reason} (target {target}, trough {trough}, dispensed {dispensed})", flush=True)
@@ -4312,9 +4329,15 @@ def run_feeding_session(slot, now, manual=False):
     if compartment not in FEED_RATES:
         return record("skipped", "no_stage_compatible_compartment")
     reading = trough_feeding_reading()
-    trough_before = reading.get("grams") if reading.get("valid") else None
-    decision = feeding_schedule.session_plan(target, reading, FEED_RATES[compartment], FEED_OFFSETS[compartment],
-                                             manual=manual)
+    real_before = reading.get("grams") if reading.get("valid") else None
+    trough_before, decision = (None, None) if full else top_up_decision(target, compartment)
+    topped_up = decision is not None
+    if topped_up:
+        base["simulated"] = True
+    else:
+        trough_before = real_before
+        decision = feeding_schedule.session_plan(target, reading, FEED_RATES[compartment], FEED_OFFSETS[compartment],
+                                                 manual=manual)
     if decision["action"] == "skip":
         return record("skipped", decision["reason"], trough_before)
     # Persist first: an interrupted session is never repeated.
@@ -4328,10 +4351,12 @@ def run_feeding_session(slot, now, manual=False):
     _decrease_inventory(compartment, decision["grams"])
     time.sleep(FEED_AFTER_CHECK_SECONDS)
     after = trough_feeding_reading()
-    trough_after = after.get("grams") if after.get("valid") else None
+    real_after = after.get("grams") if after.get("valid") else None
+    trough_after = simulated_trough_grams() if topped_up else real_after
     check = None
-    if trough_before is not None and trough_after is not None and \
-            trough_after - trough_before < FEED_LOW_RISE_FRACTION * decision["grams"]:
+    # Low-rise check on the REAL scale; a top-up below ~50 g is inside its noise.
+    if real_before is not None and real_after is not None and (not topped_up or decision["grams"] >= 50) and \
+            real_after - real_before < FEED_LOW_RISE_FRACTION * decision["grams"]:
         check = "low_rise"  # feed may not have reached the trough (empty hopper / jammed gate?)
     return record("partial" if decision["partial"] else "dispensed", decision["reason"], trough_before,
                   decision["grams"], compartment=compartment, troughAfter=trough_after, check=check,
@@ -4368,9 +4393,46 @@ def feed_schedule_tick():
             print("[FEED AUTO] disabled after 3 consecutive faults", flush=True)
 
 
+def trough_sim_update_eat_rate():
+    """The simulated birds eat the flock's planned daily feed over 24 h."""
+    with feed_config_lock:
+        config = _read_feed_config()
+    with state_lock:
+        stage = str(state.get("stage") or "").upper()
+    rate = trough_sim.eat_rate_per_second(_feed_plan(config, stage).get("dailyFlockGrams"))
+    with trough_sim_lock:
+        if rate != trough_simulation.eat_rate:
+            trough_simulation.set_eat_rate(time.monotonic(), rate)
+            trough_simulation.revision += 1
+            trough_sim_save_locked()
+
+
+def simulated_trough_grams():
+    """The simulated trough (what the app shows, without the wobble), or None when off."""
+    with trough_sim_lock:
+        return round(trough_simulation.value(time.monotonic()), 1) if trough_simulation.enabled else None
+
+
+def top_up_decision(target, compartment):
+    """With the trough simulation on (owner, 2026-11-28): dispense only what the
+    trough lacks for one session. (None, None) when the simulation is off."""
+    trough = simulated_trough_grams()
+    if trough is None:
+        return None, None
+    decision = feeding_schedule.session_need(target, trough, FEED_RATES[compartment], FEED_OFFSETS[compartment])
+    if decision["action"] == "skip" and decision["reason"] in ("trough_at_target", "too_small", "below_minimum_gate"):
+        decision["reason"] = "trough_full"  # the trough already holds (about) a session
+    decision["troughReadable"] = True
+    return trough, decision
+
+
 def feed_schedule_worker():
     while True:
         time.sleep(5)
+        try:
+            trough_sim_update_eat_rate()
+        except Exception as exc:
+            print("[TROUGH SIM] eat rate error:", exc, flush=True)
         try:
             feed_schedule_tick()
         except Exception as exc:
@@ -4401,9 +4463,9 @@ def feeding_automatic_api():
 manual_feed_running = threading.Event()
 
 
-def _manual_feed_worker(slot, now):
+def _manual_feed_worker(slot, now, full=False):
     try:
-        run_feeding_session(slot, now, manual=True)
+        run_feeding_session(slot, now, manual=True, full=full)
     except Exception as exc:
         print("[FEED MANUAL] error:", exc, flush=True)
     finally:
@@ -4432,15 +4494,25 @@ def feeding_feed_now_api():
         compartment = _inventory_snapshot(_inventory_read()).get("selectedCompartment")
     if compartment not in FEED_RATES:
         return jsonify(error="No compartment has feed for this stage"), 409
+    full = (request.get_json(silent=True) or {}).get("full") is True
+    trough, decision = (None, None) if full else top_up_decision(target, compartment)
+    if decision is not None and decision["action"] == "skip":
+        # The trough already holds a session: dispense the full amount only if
+        # the person confirms (the app asks, then sends {full: true}).
+        return jsonify(status="confirm", reason="trough_has_enough", troughGrams=trough, targetGrams=target,
+                       message=f"The trough already has {round(trough)} g, the session amount is {round(target)} g."), 200
+    grams = decision["grams"] if decision is not None else target
     with manual_feed_lock:
         if manual_feed_running.is_set() or _feeding_busy():
             return jsonify(error="Feeding is already running"), 409
         manual_feed_running.set()
     now = _manila_now()
     slot = now.strftime("%H:%M")
-    print(f"[AUDIT] feed now ({target} g, compartment {compartment}) by {request_user()}", flush=True)
-    threading.Thread(target=_manual_feed_worker, args=(slot, now), daemon=True).start()
-    return jsonify(success=True, status="starting", targetGrams=target, compartment=compartment, time=slot), 202
+    note = ", full amount confirmed" if full else ""
+    print(f"[AUDIT] feed now ({grams} g of {target} g{note}, compartment {compartment}) by {request_user()}", flush=True)
+    threading.Thread(target=_manual_feed_worker, args=(slot, now, full), daemon=True).start()
+    return jsonify(success=True, status="starting", targetGrams=target, grams=grams, troughGrams=trough,
+                   compartment=compartment, time=slot), 202
 
 
 manual_feed_lock = threading.Lock()
