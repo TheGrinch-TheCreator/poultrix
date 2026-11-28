@@ -42,17 +42,37 @@ export function AutoFeedingCard() {
   const { data, error, reload } = usePiResource<AutomaticStatus>("/feeding/sessions", 30_000);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  // Questions are asked in the card itself, not with window.confirm: a browser can
+  // silently block repeated pop-ups, and then Feed now did nothing (owner, 2026-11-28).
+  const [question, setQuestion] = useState<{
+    text: string;
+    yes: string;
+    answer: (yes: boolean) => void;
+  } | null>(null);
+  const ask = (text: string, yes: string) =>
+    new Promise<boolean>((resolve) =>
+      setQuestion({
+        text,
+        yes,
+        answer: (value) => {
+          setQuestion(null);
+          resolve(value);
+        },
+      }),
+    );
 
   // Feed now (owner, 2026-11-26): one session amount while automatic feeding is off.
   async function feedNow() {
     if (!data?.targetGrams) return;
     const topUp = data.mode === "top_up";
+    setMessage(null);
     if (
-      !window.confirm(
+      !(await ask(
         topUp
-          ? `Feed now?\n\nThe Pi tops the trough up to one session amount (${grams(data.targetGrams)}) for the confirmed stage.`
-          : `Feed now?\n\nThe Pi dispenses one session amount (${grams(data.targetGrams)}) for the confirmed stage, even if the trough still has feed.`,
-      )
+          ? `Feed now? The Pi tops the trough up to one session amount (${grams(data.targetGrams)}) for the confirmed stage.`
+          : `Feed now? The Pi dispenses one session amount (${grams(data.targetGrams)}) for the confirmed stage, even if the trough still has feed.`,
+        "Feed now",
+      ))
     )
       return;
     setBusy(true);
@@ -62,9 +82,10 @@ export function AutoFeedingCard() {
       if (result.status === "confirm") {
         // The trough already holds a session: dispense the full amount only if confirmed.
         if (
-          !window.confirm(
-            `${result.message}\n\nThe trough already has enough for this session. Dispense the full ${grams(result.targetGrams)} anyway?`,
-          )
+          !(await ask(
+            `${result.message} The trough already has enough for this session. Dispense the full ${grams(result.targetGrams)} anyway?`,
+            `Dispense ${grams(result.targetGrams)}`,
+          ))
         ) {
           setMessage(`Not fed: the trough already has ${grams(result.troughGrams)}.`);
           return;
@@ -94,9 +115,10 @@ export function AutoFeedingCard() {
 
   async function setEnabled(enabled: boolean) {
     const prompt = enabled
-      ? "Turn automatic feeding ON?\n\nAt each session time the Pi dispenses the full session amount for the confirmed stage, unless the trough is clearly full."
+      ? "Turn automatic feeding ON? At each session time the Pi dispenses the full session amount for the confirmed stage, unless the trough is clearly full."
       : "Turn automatic feeding OFF?";
-    if (!window.confirm(prompt)) return;
+    setMessage(null);
+    if (!(await ask(prompt, enabled ? "Turn on" : "Turn off"))) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -162,7 +184,7 @@ export function AutoFeedingCard() {
             {data.enabled ? (
               <button
                 className="rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-40 hover:bg-muted"
-                disabled={busy}
+                disabled={busy || !!question}
                 onClick={() => void setEnabled(false)}
               >
                 Turn off
@@ -170,7 +192,7 @@ export function AutoFeedingCard() {
             ) : (
               <button
                 className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-40"
-                disabled={busy || !!data.lockedReason}
+                disabled={busy || !!question || !!data.lockedReason}
                 onClick={() => void setEnabled(true)}
               >
                 Turn on
@@ -179,13 +201,35 @@ export function AutoFeedingCard() {
             {!data.active && (
               <button
                 className="rounded-lg border border-primary px-4 py-2 text-sm font-semibold text-primary disabled:opacity-40 hover:bg-muted"
-                disabled={busy || manualRunning || !data.targetGrams}
+                disabled={busy || !!question || manualRunning || !data.targetGrams}
                 onClick={() => void feedNow()}
               >
                 {manualRunning ? "Feeding…" : `Feed now (${grams(data.targetGrams)})`}
               </button>
             )}
           </div>
+          {question && (
+            <div
+              role="alertdialog"
+              className="mt-3 rounded-lg border border-primary bg-surface p-3"
+            >
+              <p className="text-sm">{question.text}</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground"
+                  onClick={() => question.answer(true)}
+                >
+                  {question.yes}
+                </button>
+                <button
+                  className="rounded-lg border px-4 py-2 text-sm font-medium hover:bg-muted"
+                  onClick={() => question.answer(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
           {message && <p className="mt-2 text-sm">{message}</p>}
           <h3 className="mt-5 text-sm font-semibold">Today</h3>
           {data.today.length === 0 ? (
