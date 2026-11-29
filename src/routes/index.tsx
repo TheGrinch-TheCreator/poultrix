@@ -2,19 +2,23 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
+  BellOff,
   Camera,
+  CheckCircle2,
+  Clock,
   Cpu,
-  Droplets,
   Fan,
   Flame,
-  LineChart,
+  Info,
   Lightbulb,
+  LogIn,
+  RefreshCw,
   ScanEye,
-  Sun,
   Thermometer,
   Wheat,
+  WifiOff,
 } from "lucide-react";
-import { Card, CardTitle, Pill } from "@/components/poultrix/ui";
+import { Card, CardTitle, Pill, StageBadge, type Tone } from "@/components/poultrix/ui";
 import {
   agreeingDetection,
   sameStage,
@@ -25,19 +29,25 @@ import {
   type StageSchedule,
 } from "@/lib/live-hardware";
 import { usePiEndpoint } from "@/lib/live-endpoints";
+import { systemLink, useMissedPolls, type SystemLink } from "@/components/poultrix/system-status";
+import { useLiveAlerts, type LiveAlert } from "@/lib/live-alerts";
 import {
-  formatWeight,
   formatGrams,
+  grams,
   readingStatus,
-  formatReadingTime,
   type WeightPayload,
+  type WeightReading,
 } from "@/lib/live-weights";
 import { HEATING_LABEL } from "@/lib/device-labels";
+import type { Stage } from "@/lib/demo-data";
 
 // The Devices tile is ~100 px wide on phones: show the name, with the
 // bulb detail (the label's parenthetical) as a smaller second line.
 const HEATING_NAME = HEATING_LABEL.replace(/\s*\(.*\)\s*$/, "");
 const HEATING_DETAIL = /\(([^)]*)\)\s*$/.exec(HEATING_LABEL)?.[1];
+
+/** The farm's clock: feeding and AI check times are Asia/Manila. */
+const FARM_TIME_ZONE = "Asia/Manila";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -55,6 +65,8 @@ type FeedingPlan = {
   selectedCompartment?: number | null;
   confirmedStage?: string;
   automationStatus?: string;
+  /** Owner's automatic-feeding switch (feeding_config.json). */
+  automaticEnabled?: boolean;
 };
 
 function useEndpoint<T>(path: string) {
@@ -63,8 +75,11 @@ function useEndpoint<T>(path: string) {
 }
 
 function Dashboard() {
-  const { data: hw, error: hardwareError } = useHardware();
+  const { data: hw, error: hardwareError, errorCode } = useHardware();
+  const missedPolls = useMissedPolls();
+  const system = systemLink(hw, hardwareError, errorCode, missedPolls);
   const { data: ai } = useAI();
+  const { alerts, acknowledged } = useLiveAlerts();
   const { data: weight, error: weightError } = useEndpoint<WeightPayload>("/api/feeding/weight");
   const { data: feedingPlan, error: planError } = useEndpoint<FeedingPlan>("/api/feeding/config");
 
@@ -74,224 +89,467 @@ function Dashboard() {
   const temp = live ? hw?.temperature : null;
   const humidity = live ? hw?.humidity : null;
   const rawLight = live ? hw?.lightRaw : null;
-  const target = hw?.temperatureTarget;
-  const high = typeof temp === "number" && target && temp > target.max;
-  const low = typeof temp === "number" && target && temp < target.min;
+  const target = connected ? hw?.temperatureTarget : undefined;
+  const high = typeof temp === "number" && !!target && temp > target.max;
+  const low = typeof temp === "number" && !!target && temp < target.min;
+  const inRange = typeof temp === "number" && !!target && !high && !low;
+  // Above target is a critical alert, so it reads red here too; below target is a warning.
+  const tempTone: Tone = inRange ? "ok" : high ? "danger" : low ? "warn" : "neutral";
+  const tempLabel =
+    temp == null
+      ? system.state === "checking"
+        ? "Checking…"
+        : "No reading"
+      : !target
+        ? "No target"
+        : high
+          ? "Above target"
+          : low
+            ? "Below target"
+            : "In range";
   const stage = connected ? stageName(hw?.stage) : null;
   const agreeing = agreeingDetection(ai, hw?.stage);
-  const detectedStage = agreeing?.stage ?? null;
   const hopper = weight?.hopper;
   const trough = weight?.trough;
   const schedule = ai?.schedule;
   // Confidence: the latest reading if it agrees with the confirmed stage, else
-  // the last REAL confident reading that matched it (never computed).
+  // the last REAL confident reading that matched it (never computed). Each is
+  // shown with the time of that reading.
   const lastMatch =
     ai?.lastAgreeingDetection && sameStage(ai.lastAgreeingDetection.stage, hw?.stage)
       ? ai.lastAgreeingDetection
       : null;
-  const aiConfidence =
+  const confidence =
     typeof agreeing?.confidence === "number" && ai?.lastInference
-      ? `${agreeing.confidence.toFixed(1)}%`
+      ? { value: agreeing.confidence, at: ai.lastInference }
       : lastMatch
-        ? `${lastMatch.confidence.toFixed(1)}%`
-        : "—";
-  // Last analyzed: when the last scheduled daily AI check ran (not manual camera checks).
+        ? { value: lastMatch.confidence, at: lastMatch.at }
+        : null;
+  // Last daily check: when the last scheduled daily AI check ran (not manual camera checks).
   const lastScheduled =
     schedule?.lastAttempt?.startedAt ?? schedule?.lastAttempt?.finishedAt ?? null;
   const nextStage = stageName(schedule?.nextStage);
+  const batchDay = typeof schedule?.batchDay === "number" ? schedule.batchDay : null;
+  const hasNextCheck = !!schedule && schedule.batchDay !== null;
 
   return (
     <div className="space-y-5">
       <h1 className="sr-only">Dashboard</h1>
-      <div className="grid gap-5 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
+
+      <StatusLine
+        system={system}
+        alerts={alerts}
+        acknowledged={acknowledged}
+        climateFine={system.state === "online" && inRange}
+        tempText={inRange ? `${display(temp, " °C")} in range` : null}
+        flock={[batchDay !== null ? `Day ${batchDay}` : null, stage].filter(Boolean).join(", ")}
+        feedingPlan={feedingPlan}
+      />
+
+      {/* Vitals: the readings that change through the day come first. */}
+      <div className="grid gap-5 md:grid-cols-3">
+        <Card>
+          <CardTitle
+            icon={<Thermometer className="h-4 w-4" />}
+            right={<Pill tone={tempTone}>{tempLabel}</Pill>}
+          >
+            Temperature
+          </CardTitle>
+          <div className="num text-4xl font-extrabold">{display(temp, "°C")}</div>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Target {target ? `${target.min}–${target.max} °C` : "—"}
+          </p>
+          <p className="mt-3 text-sm text-muted-foreground">
+            Humidity{" "}
+            <span className="font-semibold text-foreground tabular-nums">
+              {display(humidity, "%")}
+            </span>
+            {" · "}Light sensor{" "}
+            <span className="font-semibold text-foreground tabular-nums">
+              {typeof rawLight === "number" ? String(rawLight) : "—"}
+            </span>
+            {typeof rawLight === "number" && <span> (higher is brighter)</span>}
+          </p>
+          <DetailLink to="/environment" className="mt-3">
+            Climate and devices →
+          </DetailLink>
+        </Card>
+
+        <Card>
+          <CardTitle icon={<Wheat className="h-4 w-4" />}>Trough</CardTitle>
+          <div className="num text-4xl font-extrabold">{formatGrams(trough)}</div>
+          <p className="mt-2 text-sm text-muted-foreground">
+            {weightError
+              ? "Couldn't load the scale readings. They'll retry shortly."
+              : scaleLine(trough)}
+          </p>
+          <p className="mt-3 text-sm text-muted-foreground">
+            Hopper{" "}
+            <span className="font-semibold text-foreground tabular-nums">{formatKg(hopper)}</span>
+            {hopper && !weightError && scaleProblem(hopper) ? ` · ${scaleProblem(hopper)}` : ""}
+          </p>
+          <DetailLink to="/feeding" className="mt-3">
+            Feeding details →
+          </DetailLink>
+        </Card>
+
+        <NextFeedingCard feedingPlan={feedingPlan} planError={planError} />
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Card>
           <CardTitle
             icon={<ScanEye className="h-4 w-4" />}
             right={<DetailLink to="/ai-stage">AI details →</DetailLink>}
           >
-            Confirmed growth stage
+            Growth stage
           </CardTitle>
-          <div className="mt-2 text-5xl font-extrabold">{stage || "—"}</div>
-          <p className="mt-2 text-sm text-muted-foreground">
-            {stage
-              ? "Arduino-confirmed growth stage (restored after restart)"
-              : "Waiting for Arduino confirmation"}
-          </p>
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <Stat label="AI confidence" value={aiConfidence} />
-            <Stat label="Last analyzed" value={lastScheduled ? formatDate(lastScheduled) : "—"} />
-            {schedule && schedule.batchDay !== null && (
+          <div className="flex flex-wrap items-center gap-3">
+            {stage ? (
+              <StageBadge stage={stage as Stage} size="lg" />
+            ) : (
+              <span className="text-lg font-semibold text-muted-foreground">
+                {connected ? "Not confirmed yet" : "—"}
+              </span>
+            )}
+          </div>
+          <div className={`mt-4 grid grid-cols-2 gap-3 ${hasNextCheck ? "sm:grid-cols-3" : ""}`}>
+            <Stat
+              label="AI confidence"
+              value={confidence ? `${confidence.value.toFixed(1)}%` : "—"}
+              sub={confidence ? `from the check at ${formatTime(confidence.at)}` : undefined}
+            />
+            <Stat
+              label="Last daily check"
+              value={lastScheduled ? formatTime(lastScheduled) : "—"}
+            />
+            {hasNextCheck && schedule && (
               <NextAiCheck schedule={schedule} className="col-span-2 sm:col-span-1" />
             )}
           </div>
-          <p className="mt-3 text-xs text-muted-foreground">
-            Latest AI detection: {detectedStage || "—"}. The main stage above comes from Arduino
-            confirmation, not an unconfirmed AI prediction.
-            {nextStage && schedule?.nextStageFromDay
-              ? ` ${nextStage} can be confirmed from day ${schedule.nextStageFromDay}; the AI checks once a day at ${schedule.checkTime}.`
-              : ""}
-          </p>
+          {nextStage && schedule?.nextStageFromDay ? (
+            <p className="mt-3 text-sm text-muted-foreground">
+              {nextStage} can be confirmed from day {schedule.nextStageFromDay}. The camera checks
+              once a day at {formatClock(schedule.checkTime)}.
+            </p>
+          ) : null}
         </Card>
-        <Card>
-          <CardTitle
-            icon={<Thermometer className="h-4 w-4" />}
-            right={
-              <Pill tone={!live || temp == null ? "neutral" : high || low ? "warn" : "ok"}>
-                {!live || temp == null
-                  ? "No live reading"
-                  : high
-                    ? "Above target"
-                    : low
-                      ? "Below target"
-                      : "In range"}
-              </Pill>
-            }
-          >
-            Temperature
-          </CardTitle>
-          <div className="num mt-2 text-5xl font-extrabold">{display(temp, "°C")}</div>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Target: {connected && target ? `${target.min}–${target.max}°C` : "—"}
-          </p>
-          <div className="mt-4 grid grid-cols-2 gap-3">
-            <Stat
-              label="Humidity"
-              value={display(humidity, "%")}
-              icon={<Droplets className="h-4 w-4" />}
-            />
-            <Stat
-              label="LDR raw"
-              value={typeof rawLight === "number" ? String(rawLight) : "—"}
-              icon={<Sun className="h-4 w-4" />}
-            />
-          </div>
-          <p className="mt-3 text-xs text-muted-foreground">
-            {!live
-              ? "Waiting for the Arduino to report sensor readings."
-              : "Readings reported by Arduino sensors."}
-          </p>
-        </Card>
-      </div>
 
-      <div className="grid gap-5 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardTitle
-            icon={<Wheat className="h-4 w-4" />}
-            right={<DetailLink to="/feeding">Feeding details →</DetailLink>}
-          >
-            Feed compartments · live monitoring
-          </CardTitle>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="rounded-xl bg-surface p-4">
-              <div className="text-xs uppercase tracking-wider text-muted-foreground">
-                Hopper · calibrated load cell
-              </div>
-              <div className="num mt-2 text-4xl font-extrabold">{formatWeight(hopper)}</div>
-              <p className="mt-2 text-xs text-muted-foreground">
-                {weightError ? `Weight API: ${weightError}` : readingStatus(hopper)}
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">{formatReadingTime(hopper)}</p>
-              <div className="mt-4 text-xs uppercase tracking-wider text-muted-foreground">
-                Trough · calibrated load cell
-              </div>
-              <div className="num mt-2 text-4xl font-extrabold">{formatGrams(trough)}</div>
-              <p className="mt-2 text-xs text-muted-foreground">
-                {weightError ? `Weight API: ${weightError}` : readingStatus(trough)}
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">{formatReadingTime(trough)}</p>
-              {!hopper && !trough && (
-                <p className="mt-2 flex items-start gap-1.5 text-xs text-foreground">
-                  <AlertTriangle
-                    className="mt-px h-3.5 w-3.5 shrink-0 text-warn-text"
-                    aria-hidden="true"
-                  />
-                  The API has not supplied separate hopper and trough fields. Verify the Raspberry
-                  Pi parser before displaying weights.
-                </p>
-              )}
-            </div>
-            <NextFeedingTile feedingPlan={feedingPlan} planError={planError} />
-          </div>
-        </Card>
         <Card>
-          <CardTitle
-            icon={<Cpu className="h-4 w-4" />}
-            right={<DetailLink to="/environment">Environment →</DetailLink>}
-          >
-            Devices
-          </CardTitle>
+          <CardTitle icon={<Cpu className="h-4 w-4" />}>Devices</CardTitle>
           <div className="grid grid-cols-3 gap-2">
             <Device
               on={connected && (hw?.fansOn ?? 0) > 0}
               icon={<Fan className="h-5 w-5" />}
               label="Fans"
-              value={connected ? `${hw?.fansOn ?? 0}/4 ON` : "—"}
+              value={!connected ? "—" : (hw?.fansOn ?? 0) > 0 ? `${hw?.fansOn} of 4 on` : "Off"}
             />
             <Device
               on={connected && (hw?.heatersOn ?? 0) > 0}
               icon={<Flame className="h-5 w-5" />}
               label={HEATING_NAME}
               detail={HEATING_DETAIL}
-              value={connected ? `${(hw?.heatersOn ?? 0) > 0 ? 1 : 0}/1 relay ON` : "—"}
+              value={!connected ? "—" : (hw?.heatersOn ?? 0) > 0 ? "On" : "Off"}
             />
             <Device
               on={connected && !!hw?.led}
               icon={<Lightbulb className="h-5 w-5" />}
               label="Light"
-              value={connected ? (hw?.led ? "ON" : "OFF") : "—"}
+              value={!connected ? "—" : hw?.led ? "On" : "Off"}
             />
           </div>
-          <div className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
-            <Camera className={`h-4 w-4 ${hw?.camera?.connected ? "text-ok-text" : ""}`} /> Camera:{" "}
-            <span className={hw?.camera?.connected ? "font-semibold text-ok-text" : ""}>
-              {hw?.camera?.connected ? "Connected" : "Unavailable"}
+          <div className="mt-4 flex items-center gap-2 text-sm">
+            <Camera
+              className={`h-4 w-4 ${!connected ? "text-muted-foreground" : hw?.camera?.connected ? "text-ok-text" : "text-warn-text"}`}
+              aria-hidden="true"
+            />
+            <span className="text-muted-foreground">Camera</span>
+            <span
+              className={
+                !connected
+                  ? "text-muted-foreground"
+                  : hw?.camera?.connected
+                    ? "font-semibold text-ok-text"
+                    : "font-semibold text-warn-text"
+              }
+            >
+              {!connected ? "—" : hw?.camera?.connected ? "Connected" : "Unavailable"}
             </span>
           </div>
-          <p className="mt-3 text-xs text-muted-foreground">
-            Device states are Arduino-reported commands, not independent electrical feedback.
-          </p>
         </Card>
       </div>
-      <Card>
-        <CardTitle
-          icon={<LineChart className="h-4 w-4" />}
-          right={<DetailLink to="/history">History →</DetailLink>}
-        >
-          History
-        </CardTitle>
-        <p className="text-sm text-muted-foreground">
-          Saved readings from the farm's hardware are on the History &amp; Reports page.
-        </p>
-      </Card>
     </div>
   );
 }
 
-/** "17 h 58 m 12 s" / "1 d 2 h 3 m 4 s" / "58 s" until `iso`; "—" when unknown. */
+const SEVERITY_RANK: Record<LiveAlert["severity"], number> = { critical: 0, warning: 1, info: 2 };
+
+/** Farm-language headline and detail for the alerts the status line can repeat. */
+const PLAIN_ALERTS: Record<string, { title: string; detail: string }> = {
+  "arduino-disconnected": {
+    title: "Controller not connected",
+    detail: "Live readings stop until the Arduino reconnects to the Raspberry Pi.",
+  },
+  "dht22-no-reading": {
+    title: "Temperature sensor not reporting",
+    detail: "Temperature or humidity is missing from the controller.",
+  },
+  "ldr-no-reading": {
+    title: "Light sensor not reporting",
+    detail: "The controller isn't sending a light reading.",
+  },
+  "ai-error": { title: "Camera check failed", detail: "The last stage check reported an error." },
+  "ai-model-unavailable": {
+    title: "Stage camera AI isn't running",
+    detail: "Stage checks can't run until it's back.",
+  },
+  "weight-fault": { title: "Feed scale problem", detail: "A scale reading looks wrong." },
+  "camera-offline": {
+    title: "Camera not available",
+    detail: "The stage camera isn't responding. Live view and stage checks pause until it's back.",
+  },
+  "internet-unavailable": {
+    title: "Farm internet is down",
+    detail: "The farm keeps running; remote updates may stop until the connection is back.",
+  },
+  "health-check-unavailable": {
+    title: "System check unavailable",
+    detail: "The Raspberry Pi couldn't report its health. Details are on System Status.",
+  },
+};
+function plainAlert(alert: LiveAlert): { title: string; detail: string } {
+  const known = PLAIN_ALERTS[alert.id];
+  if (known) return known;
+  const gate = /^gate-(\d+)-fault$/.exec(alert.id);
+  if (gate)
+    return {
+      title: `Feeding gate ${gate[1]} problem`,
+      detail: "The gate reported a fault. Check it before the next feeding.",
+    };
+  if (alert.id.startsWith("health-"))
+    return {
+      title: "System health issue",
+      detail: "The Raspberry Pi reported a problem. Details are on System Status.",
+    };
+  return { title: alert.title, detail: alert.description };
+}
+function topAlert(list: LiveAlert[]): LiveAlert | undefined {
+  return [...list].sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])[0];
+}
+
+/**
+ * The at-a-glance answer: "is the flock fine, and does anything need me?"
+ * Built only from data the page already has (snapshot + alerts), no new requests.
+ * "Flock is fine" appears only when the header would say Online and the
+ * temperature is live and inside its target, with no warning or critical
+ * alert active (acknowledged or not). Acknowledged good news doesn't block it.
+ */
+function StatusLine({
+  system,
+  alerts,
+  acknowledged,
+  climateFine,
+  tempText,
+  flock,
+  feedingPlan,
+}: {
+  system: SystemLink;
+  alerts: LiveAlert[];
+  acknowledged: LiveAlert[];
+  climateFine: boolean;
+  tempText: string | null;
+  flock: string;
+  feedingPlan: FeedingPlan | null | undefined;
+}) {
+  const now = useNow();
+  const next = getNextFeeding(feedingPlan?.times, now);
+  const automaticOff = feedingPlan?.automaticEnabled === false;
+  const top = topAlert(alerts);
+  const ackedSerious = topAlert(acknowledged.filter((a) => a.severity !== "info"));
+  const ackedNews = topAlert(acknowledged.filter((a) => a.severity === "info"));
+
+  let tone: Tone;
+  let icon: ReactNode;
+  let headline: string;
+  let detail: string | null = null;
+  let note: string | null = null;
+  let link: { to: "/alerts" | "/login" | "/profile"; label: string } | null = null;
+
+  if (system.state === "checking") {
+    tone = "neutral";
+    icon = <Clock className="h-6 w-6" aria-hidden="true" />;
+    headline = "Checking the farm…";
+  } else if (system.state === "not-approved") {
+    tone = "warn";
+    icon = <LogIn className="h-6 w-6" aria-hidden="true" />;
+    headline = "This account isn't approved yet";
+    detail = "Ask the farm owner to add your email. To use a different account, sign out first.";
+    link = { to: "/profile", label: "Sign out" };
+  } else if (system.state === "signed-out") {
+    tone = "warn";
+    icon = <LogIn className="h-6 w-6" aria-hidden="true" />;
+    headline = "You're signed out";
+    detail = "Sign in again to see the farm.";
+    link = { to: "/login", label: "Sign in" };
+  } else if (system.state === "reconnecting") {
+    tone = "warn";
+    icon = <RefreshCw className="h-6 w-6" aria-hidden="true" />;
+    headline = "Reconnecting…";
+    detail = "The last update didn't reach the farm. Trying again.";
+  } else if (system.state === "pi-offline") {
+    tone = "danger";
+    icon = <WifiOff className="h-6 w-6" aria-hidden="true" />;
+    headline = "Can't reach the farm right now";
+    detail =
+      "Readings will return when it answers. If this lasts, check the farm's power and internet.";
+  } else if (top) {
+    const plain = plainAlert(top);
+    tone = top.severity === "critical" ? "danger" : top.severity === "warning" ? "warn" : "info";
+    icon =
+      top.severity === "info" ? (
+        <Info className="h-6 w-6" aria-hidden="true" />
+      ) : (
+        <AlertTriangle className="h-6 w-6" aria-hidden="true" />
+      );
+    headline = plain.title;
+    detail = plain.detail;
+    link = {
+      to: "/alerts",
+      label: alerts.length === 1 ? "View alert" : `View ${alerts.length} alerts`,
+    };
+  } else if (ackedSerious) {
+    // Known, still happening: quiet, but never "fine".
+    tone = "neutral";
+    icon = <BellOff className="h-6 w-6" aria-hidden="true" />;
+    headline = `Acknowledged: ${plainAlert(ackedSerious).title}`;
+    detail = "Still happening. It won't ring the bell again.";
+    link = { to: "/alerts", label: "View alerts" };
+  } else if (system.state === "arduino-offline") {
+    tone = "danger";
+    icon = <AlertTriangle className="h-6 w-6" aria-hidden="true" />;
+    headline = "Controller not connected";
+    detail = "Live readings stop until the Arduino reconnects to the Raspberry Pi.";
+  } else if (system.state === "connecting") {
+    tone = "neutral";
+    icon = <RefreshCw className="h-6 w-6" aria-hidden="true" />;
+    headline = "Connecting to the controller…";
+    detail = "The Arduino is connected and waiting for the Raspberry Pi's signal.";
+  } else if (!climateFine) {
+    tone = "neutral";
+    icon = <Clock className="h-6 w-6" aria-hidden="true" />;
+    headline = "Waiting for a temperature reading";
+    detail = "The flock's status shows once the controller reports a live temperature.";
+  } else {
+    tone = "ok";
+    icon = <CheckCircle2 className="h-6 w-6" aria-hidden="true" />;
+    headline = flock ? `Flock is fine · ${flock}` : "Flock is fine";
+    detail =
+      [
+        tempText,
+        automaticOff
+          ? "automatic feeding off"
+          : next
+            ? `next feed ${formatClock(next.time)}`
+            : null,
+      ]
+        .filter(Boolean)
+        .join(" · ") || null;
+    if (ackedNews) note = `Noted: ${plainAlert(ackedNews).title}`;
+  }
+
+  const frame: Record<Tone, string> = {
+    ok: "border-ok/30 bg-ok-soft",
+    warn: "border-warn/40 bg-warn-soft",
+    danger: "border-danger/40 bg-danger-soft",
+    info: "border-info/30 bg-info-soft",
+    neutral: "bg-surface",
+  };
+  const ink: Record<Tone, string> = {
+    ok: "text-ok-text",
+    warn: "text-warn-text",
+    danger: "text-danger-text",
+    info: "text-info-text",
+    neutral: "text-muted-foreground",
+  };
+
+  return (
+    <section
+      aria-label="Farm status"
+      className={`flex flex-col gap-4 rounded-xl border p-5 sm:flex-row sm:items-center sm:justify-between ${frame[tone]}`}
+    >
+      {/* Only the headline is announced, so live readings in the detail don't chatter. */}
+      <p className="sr-only" aria-live="polite">
+        {headline}
+      </p>
+      <div className="flex min-w-0 items-start gap-3">
+        <span className={`mt-1 shrink-0 ${ink[tone]}`}>{icon}</span>
+        <div className="min-w-0">
+          <p
+            aria-hidden="true"
+            className={`font-display text-2xl font-bold leading-tight tracking-tight sm:text-3xl ${tone === "neutral" ? "text-foreground" : ink[tone]}`}
+          >
+            {headline}
+          </p>
+          {detail && <p className="mt-1 text-sm text-foreground sm:text-base">{detail}</p>}
+          {note && <p className="mt-1 text-xs text-muted-foreground">{note}</p>}
+        </div>
+      </div>
+      {link && (
+        <Link
+          to={link.to}
+          className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border bg-card px-4 text-sm font-semibold text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {link.label}
+        </Link>
+      )}
+    </section>
+  );
+}
+
+/** Farmer-facing scale status; null when the reading is fine. */
+function scaleProblem(reading?: WeightReading | null): string | null {
+  if (!reading) return "not reported";
+  if (reading.connected === false) return "scale disconnected";
+  if (grams(reading) === null) return readingStatus(reading).toLowerCase();
+  if ((reading.missedReadings ?? 0) > 0) return "scale not responding, showing last reading";
+  if (reading.estimated) return "estimated";
+  return null;
+}
+function scaleLine(reading?: WeightReading | null): string {
+  if (!reading) return "No scale reading yet.";
+  const problem = scaleProblem(reading);
+  const at = reading.updatedAt ? formatTime(reading.updatedAt) : null;
+  if (problem)
+    return `${problem.charAt(0).toUpperCase()}${problem.slice(1)}${at ? ` · ${at}` : ""}`;
+  return at ? `Updated ${at}` : "Update time unavailable";
+}
+/** Hopper in kg with one decimal (the scale isn't gram-precise at kilogram loads). */
+function formatKg(reading?: WeightReading | null): string {
+  const value = grams(reading);
+  return value === null ? "—" : `${(value / 1000).toFixed(1)} kg`;
+}
+
+/** "17 h 58 m" / "1 d 2 h" / "12 m" until `iso`; "—" when unknown. Minute resolution keeps the page calm. */
 function countdown(iso: string | null | undefined, now: number): string {
   if (!iso) return "—";
   const ms = new Date(iso).getTime() - now;
   if (!Number.isFinite(ms)) return "—";
   if (ms <= 0) return "Due now";
-  const s = Math.floor(ms / 1000),
-    d = Math.floor(s / 86400),
-    h = Math.floor((s % 86400) / 3600),
-    m = Math.floor((s % 3600) / 60);
-  const sec = s % 60;
-  return d > 0
-    ? `${d} d ${h} h ${m} m ${sec} s`
-    : h > 0
-      ? `${h} h ${m} m ${sec} s`
-      : m > 0
-        ? `${m} m ${sec} s`
-        : `${sec} s`;
+  return duration(ms);
+}
+function duration(ms: number): string {
+  const minutes = Math.max(1, Math.ceil(ms / 60000));
+  const d = Math.floor(minutes / 1440),
+    h = Math.floor((minutes % 1440) / 60),
+    m = minutes % 60;
+  return d > 0 ? `${d} d ${h} h` : h > 0 ? `${h} h ${m} m` : `${m} m`;
 }
 
-/** Ticks once a second; only the countdown components use it, so the rest of the Dashboard doesn't re-render every second. */
+/** Re-renders the countdowns every 15 s (they show minutes); the rest of the page doesn't tick. */
 function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    const timer = setInterval(() => setNow(Date.now()), 15000);
     return () => clearInterval(timer);
   }, []);
   return now;
@@ -301,14 +559,16 @@ function useNow(): number {
 function DetailLink({
   to,
   children,
+  className = "",
 }: {
-  to: "/ai-stage" | "/feeding" | "/environment" | "/history";
+  to: "/ai-stage" | "/feeding" | "/environment";
   children: ReactNode;
+  className?: string | undefined;
 }) {
   return (
     <Link
       to={to}
-      className="-my-1 -mr-1.5 inline-flex min-h-6 shrink-0 items-center rounded-md px-1.5 text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className={`-mx-2 -my-2 inline-flex min-h-10 shrink-0 items-center rounded-md px-2 text-sm font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${className}`}
     >
       {children}
     </Link>
@@ -332,7 +592,7 @@ function NextAiCheck({
   );
 }
 
-function NextFeedingTile({
+function NextFeedingCard({
   feedingPlan,
   planError,
 }: {
@@ -341,46 +601,42 @@ function NextFeedingTile({
 }) {
   const now = useNow();
   const nextFeeding = getNextFeeding(feedingPlan?.times, now);
+  const automaticOff = feedingPlan?.automaticEnabled === false;
   const assignedCompartment = feedingPlan?.selectedCompartment;
-  const commissioned = feedingPlan?.automationStatus === "COMMISSIONED";
+  const targetGrams =
+    typeof feedingPlan?.targetGrams === "number" &&
+    Number.isFinite(feedingPlan.targetGrams) &&
+    feedingPlan.targetGrams > 0
+      ? feedingPlan.targetGrams
+      : null;
   return (
-    <div className="rounded-xl border p-4">
-      <div className="text-xs uppercase tracking-wider text-muted-foreground">
-        Next scheduled feeding
+    <Card>
+      <CardTitle icon={<Clock className="h-4 w-4" />}>Next feeding</CardTitle>
+      <div className="num text-4xl font-extrabold">
+        {automaticOff ? "Off" : nextFeeding ? formatClock(nextFeeding.time) : "—"}
       </div>
-      <div className="num mt-2 text-3xl font-extrabold">{nextFeeding ? nextFeeding.time : "—"}</div>
-      <div className="mt-3 text-xs text-muted-foreground">Countdown</div>
-      <div className="num mt-1 text-3xl font-bold tabular-nums">
-        {nextFeeding ? formatCountdown(nextFeeding.remainingMs) : "—"}
-      </div>
-      {nextFeeding && (
-        <p className="mt-1 text-xs text-muted-foreground">
-          {nextFeeding.tomorrow ? "Tomorrow" : "Today"} · device local time
-        </p>
-      )}
-      <div className="mt-4 text-xs uppercase tracking-wider text-muted-foreground">
-        Next feeding target
-      </div>
-      <div className="num mt-1 text-2xl font-bold">
-        {nextFeeding &&
-        typeof feedingPlan?.targetGrams === "number" &&
-        Number.isFinite(feedingPlan.targetGrams) &&
-        feedingPlan.targetGrams > 0
-          ? `${feedingPlan.targetGrams.toLocaleString(undefined, { maximumFractionDigits: 2 })} g`
-          : "—"}
-      </div>
-      <p className="mt-1 text-xs text-muted-foreground">
-        Planned amount per session, based on the saved flock size and confirmed growth stage.
+      <p className="mt-2 text-sm text-muted-foreground">
+        {planError
+          ? "Couldn't load the feeding plan. It'll retry shortly."
+          : automaticOff
+            ? "Automatic feeding is switched off."
+            : nextFeeding
+              ? `${nextFeeding.tomorrow ? "Tomorrow" : "Today"} · in ${duration(nextFeeding.remainingMs)}`
+              : "No feeding times set."}
       </p>
-      <div className="mt-4 text-xs uppercase tracking-wider text-muted-foreground">
-        Assigned feed compartment
-      </div>
-      <div className="mt-2 flex items-center gap-2">
+      <p className="mt-3 text-sm text-muted-foreground">
+        Amount{" "}
+        <span className="font-semibold text-foreground tabular-nums">
+          {targetGrams !== null
+            ? `${targetGrams.toLocaleString(undefined, { maximumFractionDigits: 2 })} g`
+            : "—"}
+        </span>
+        {" · "}
         {assignedCompartment === 1 || assignedCompartment === 2 ? (
-          <>
+          <span className="inline-flex items-center gap-1.5">
             {/* Same colors as the Feeding page: compartment 1 green, compartment 2 orange. */}
             <span
-              className={`inline-block h-3 w-3 rounded-full ${assignedCompartment === 1 ? "bg-compartment-1" : "bg-compartment-2"}`}
+              className={`inline-block h-2.5 w-2.5 rounded-full ${assignedCompartment === 1 ? "bg-compartment-1" : "bg-compartment-2"}`}
               aria-hidden="true"
             />
             <span
@@ -388,58 +644,55 @@ function NextFeedingTile({
             >
               Compartment {assignedCompartment}
             </span>
-          </>
+          </span>
         ) : (
-          <span className="text-sm text-muted-foreground">Not assigned</span>
+          "No compartment assigned"
         )}
-      </div>
-      {planError && (
-        <p className="mt-2 text-xs text-danger-text">Feeding plan unavailable: {planError}</p>
-      )}
-      {!planError && !nextFeeding && (
-        <p className="mt-2 text-xs text-muted-foreground">No valid feeding times configured.</p>
-      )}
-      {feedingPlan && (
-        <p className="mt-4 text-xs text-muted-foreground">
-          {commissioned
-            ? "Times and amount follow the active stage standards. Automatic feeding is switched on the Feeding page."
-            : "Schedule preview only. Automatic dispensing is locked until the timed-feed check passes."}
+      </p>
+      {feedingPlan && feedingPlan.automationStatus !== "COMMISSIONED" && (
+        <p className="mt-3 text-xs text-muted-foreground">
+          Automatic feeding stays locked until the feeder has been tested on this farm.
         </p>
       )}
-    </div>
+    </Card>
   );
 }
 
-function formatDate(value?: string | null) {
-  if (!value) return "—";
+/** "14:00" → "2:00 PM" (a farm clock time, shown as written). */
+function formatClock(hhmm: string | null | undefined): string {
+  const match = /^(\d{1,2}):(\d{2})/.exec(hhmm ?? "");
+  if (!match) return hhmm || "—";
+  const d = new Date(2000, 0, 1, Number(match[1]), Number(match[2]));
+  return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+/** "10:42 AM" today, "Nov 28, 10:42 AM" otherwise. */
+function formatTime(value: string): string {
   const time = new Date(value);
-  return Number.isNaN(time.getTime())
-    ? "—"
-    : time.toLocaleString(undefined, {
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-      });
+  if (Number.isNaN(time.getTime())) return "—";
+  const sameDay = time.toDateString() === new Date().toDateString();
+  return time.toLocaleString(
+    undefined,
+    sameDay
+      ? { hour: "numeric", minute: "2-digit" }
+      : { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" },
+  );
 }
 function Stat({
   label,
   value,
-  icon,
+  sub,
   className = "",
 }: {
   label: string;
   value: string;
-  icon?: React.ReactNode;
+  sub?: string | undefined;
   className?: string | undefined;
 }) {
   return (
     <div className={`rounded-xl bg-surface p-3 ${className}`}>
-      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        {icon}
-        {label}
-      </div>
+      <div className="text-xs text-muted-foreground">{label}</div>
       <div className="mt-1 break-words text-lg font-bold tabular-nums">{value}</div>
+      {sub && <div className="text-xs text-muted-foreground">{sub}</div>}
     </div>
   );
 }
@@ -475,44 +728,42 @@ function Device({
   );
 }
 
-/** Finds the next configured HH:mm slot in the browser's local time zone. */
+/** Minutes since midnight on the farm's clock (Asia/Manila), whatever the viewer's time zone. */
+function farmMinutes(nowMs: number): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: FARM_TIME_ZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(nowMs));
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  return get("hour") * 60 + get("minute") + get("second") / 60;
+}
+
+/** Next configured HH:mm feeding slot on the farm's clock (Asia/Manila). */
 function getNextFeeding(
   times: string[] | undefined,
   nowMs: number,
 ): { time: string; remainingMs: number; tomorrow: boolean } | null {
   if (!Array.isArray(times)) return null;
-  const now = new Date(nowMs);
+  const nowMin = farmMinutes(nowMs);
   const candidates = times.flatMap((time) => {
     const match = /^(\d{1,2}):(\d{2})$/.exec(time);
     if (!match) return [];
     const hour = Number(match[1]);
     const minute = Number(match[2]);
     if (hour > 23 || minute > 59) return [];
-    const next = new Date(now);
-    next.setHours(hour, minute, 0, 0);
-    if (next.getTime() <= nowMs) next.setDate(next.getDate() + 1);
+    const slot = hour * 60 + minute;
+    const tomorrow = slot <= nowMin;
     return [
       {
         time: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`,
-        nextMs: next.getTime(),
+        remainingMs: ((tomorrow ? slot + 1440 : slot) - nowMin) * 60000,
+        tomorrow,
       },
     ];
   });
-  candidates.sort((a, b) => a.nextMs - b.nextMs);
-  const next = candidates[0];
-  if (!next) return null;
-  return {
-    time: next.time,
-    remainingMs: Math.max(0, next.nextMs - nowMs),
-    tomorrow:
-      new Date(next.nextMs).getDate() !== now.getDate() ||
-      new Date(next.nextMs).getMonth() !== now.getMonth(),
-  };
-}
-function formatCountdown(ms: number): string {
-  const seconds = Math.max(0, Math.ceil(ms / 1000));
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const remainder = seconds % 60;
-  return [hours, minutes, remainder].map((n) => String(n).padStart(2, "0")).join(":");
+  candidates.sort((a, b) => a.remainingMs - b.remainingMs);
+  return candidates[0] ?? null;
 }

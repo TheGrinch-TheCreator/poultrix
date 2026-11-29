@@ -23,44 +23,7 @@ import { useProfile } from "@/hooks/use-profile";
 import { stageName, useHardware, type Hardware } from "@/lib/live-hardware";
 import { usePiSnapshot } from "@/lib/pi-snapshot";
 import { StandardsOnboarding } from "@/components/poultrix/StandardsOnboarding";
-
-type SystemLink = { label: string; title: string; dot: string };
-
-/** Pi reachable + Arduino connected + Arduino sees the Pi heartbeat = Online. */
-function systemLink(
-  hardware: Hardware | null,
-  error: string | null,
-  code: string | null,
-): SystemLink {
-  if (!hardware) {
-    if (code === "NOT_APPROVED")
-      return {
-        label: "Not approved",
-        title: "This account isn't approved for Poultrix",
-        dot: "bg-warn",
-      };
-    if (code === "AUTH_REQUIRED" || code === "SESSION_INVALID")
-      return { label: "Signed out", title: "Sign in again to see live data", dot: "bg-warn" };
-    return error
-      ? { label: "Pi offline", title: `Raspberry Pi unreachable (${error})`, dot: "bg-danger" }
-      : { label: "Checking…", title: "Contacting the Raspberry Pi", dot: "bg-muted-foreground" };
-  }
-  if (hardware.connected !== true || hardware.arduinoOnline === false) {
-    return {
-      label: "Arduino offline",
-      title: "Pi reachable; Arduino not connected",
-      dot: "bg-danger",
-    };
-  }
-  if (hardware.piSeenByArduino === false) {
-    return {
-      label: "Connecting…",
-      title: "Arduino connected; waiting for it to see the Pi heartbeat",
-      dot: "bg-warn",
-    };
-  }
-  return { label: "Online", title: "Pi and Arduino connected; automatic control", dot: "bg-ok" };
-}
+import { systemLink, useMissedPolls } from "@/components/poultrix/system-status";
 
 /** Clock time of the last snapshot, or "—" when there is none. */
 function snapshotTime(at: string | number | null | undefined): string {
@@ -117,7 +80,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const batchDay = snapshot?.ai?.schedule?.batchDay;
   const confirmedStage = stageName(hardware?.stage);
   const lastUpdate = snapshotTime(snapshot ? (snapshot.generatedAt ?? updatedAt) : null);
-  const link = systemLink(hardware, hardwareError, errorCode);
+  const missedPolls = useMissedPolls();
+  const link = systemLink(hardware, hardwareError, errorCode, missedPolls);
   const [savedFarm, setSavedFarm] = useState<PoultrixFarm | null>(null);
   useEffect(() => {
     let mounted = true;
@@ -194,10 +158,16 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
             <div className="min-w-0">
               <div className="truncate font-semibold">{savedFarm?.name ?? "Poultrix"}</div>
-              <div className="truncate text-xs text-muted-foreground">
-                {typeof batchDay === "number" ? `Day ${batchDay}` : "Day —"} ·{" "}
-                {confirmedStage ? `${confirmedStage} (AI)` : "—"}
-              </div>
+              {/* Day and stage; on the Dashboard's phone layout the status line already says it. */}
+              {(typeof batchDay === "number" || confirmedStage) && (
+                <div
+                  className={`truncate text-xs text-muted-foreground ${path === "/" ? "hidden sm:block" : ""}`}
+                >
+                  {[typeof batchDay === "number" ? `Day ${batchDay}` : null, confirmedStage]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </div>
+              )}
             </div>
             <div className="flex shrink-0 items-center gap-2">
               <Link
@@ -223,8 +193,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${link.dot}`} />
                 <span>{link.label}</span>
                 <Wifi className="hidden h-3.5 w-3.5 text-muted-foreground sm:block" />
-                <span className="hidden text-muted-foreground sm:inline">
-                  · updated {lastUpdate}
+                <span className="text-muted-foreground tabular-nums">
+                  · updated
+                  {lastUpdate}
                 </span>
               </div>
             </div>

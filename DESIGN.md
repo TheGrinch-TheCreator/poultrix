@@ -288,6 +288,14 @@ Full-round, uppercase, bold, wide tracking, soft stage tint with stage text and 
 - **Mobile bottom bar:** five equal columns on Card White with a top hairline; 20px icons over 11px semibold labels; active in Night Navy, inactive in Muted Ink.
 - **Header:** the alert bell (40px round, rings gently while alerts are active and stays still under reduced motion) and the system-status pill (dot + Online / Connecting / Arduino offline / Pi offline).
 
+### Status line (Dashboard)
+The first thing on the Dashboard: one sentence that answers "is the flock fine?". A full-width, 18px-rounded strip with a hairline border in the status color and the matching soft tint; a 24px status icon and a display-font headline (24px, 30px from `sm`) in the `*-text` shade, then one line of plain detail in Ink. It is the largest text on the page: the answer outranks the readings.
+- **Flock is fine** (ok): "Flock is fine · Day 12, Grower", then the temperature and the next feed time (or "automatic feeding off"). Only when the controller is connected and the temperature is live and inside its target.
+- **Alert** (warn / danger / info by severity): the most severe active alert in farm language, with a "View alert(s)" button (44px tall).
+- **Acknowledged** (neutral): "Acknowledged: <alert>" while an acknowledged warning or critical alert is still happening. Never "fine". Acknowledged good news (info) doesn't block "fine"; it shows as a quiet "Noted: …" line.
+- **Reconnecting** (warn) after one missed update, **Can't reach the farm** (danger) after repeated misses; **Not approved** / **Signed out** (warn) for account problems; **Checking** and **Waiting for a temperature reading** (neutral).
+Only the headline is announced to screen readers. The header pill and the status line share one online check (`system-status.ts`), so "Flock is fine" only appears when the pill says Online. Built only from the shared snapshot and alerts, never from extra requests.
+
 ### Meter
 A 10px full-round track in Muted Fill with a status-colored fill that animates its width.
 
