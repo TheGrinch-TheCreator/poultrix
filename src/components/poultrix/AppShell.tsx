@@ -38,7 +38,7 @@ const NAV = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard },
   { to: "/flock", label: "Flock", icon: Bird },
   { to: "/feeding", label: "Feeding", icon: Wheat },
-  { to: "/environment", label: "Environment", icon: Thermometer },
+  { to: "/environment", label: "Climate", icon: Thermometer },
   { to: "/ai-stage", label: "AI Growth Stage", icon: ScanEye },
   { to: "/alerts", label: "Alerts", icon: Bell },
   { to: "/hardware", label: "System Status", icon: Cpu },
