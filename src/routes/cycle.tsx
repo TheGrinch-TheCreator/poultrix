@@ -80,9 +80,9 @@ function CyclePage() {
       </div>
 
       <div className="mt-5 flex items-start gap-3 rounded-xl border-2 border-dashed border-warn/50 bg-warn-soft p-5">
-        <Hand className="mt-0.5 h-5 w-5 shrink-0 text-warn" />
+        <Hand className="mt-0.5 h-5 w-5 shrink-0 text-warn-text" />
         <div>
-          <div className="text-xs font-bold uppercase tracking-wider text-warn">When AI detects Finisher · Action required</div>
+          <div className="text-xs font-bold uppercase tracking-wider text-warn-text">When AI detects Finisher · Action required</div>
           <p className="font-semibold">Change Compartment 1 from Starter Crumble to Finisher Pellet.</p>
         </div>
       </div>

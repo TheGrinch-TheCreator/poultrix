@@ -97,7 +97,7 @@ function SettingsPage() {
               </button>
               {saved && <span role="status" className="text-sm text-green-600 dark:text-green-400">Farm details saved</span>}
             </div>
-            {saveError && <p role="alert" className="text-sm text-destructive">{saveError}</p>}
+            {saveError && <p role="alert" className="text-sm text-danger-text">{saveError}</p>}
             <p className="text-xs text-muted-foreground">
               Farm details are saved in this browser. Manage the number of birds on the Flock page.
             </p>

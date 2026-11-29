@@ -109,7 +109,7 @@ function OnboardingDialog({ info, onDone }: { info: StandardsInfo; onDone: () =>
               </button>
             </div>
             {error && (
-              <p role="alert" className="mt-3 text-sm text-destructive">
+              <p role="alert" className="mt-3 text-sm text-danger-text">
                 {error}
               </p>
             )}

@@ -40,12 +40,20 @@
   --color-danger-soft: var(--danger-soft);
   --color-info: var(--info);
   --color-info-soft: var(--info-soft);
+  --color-ok-text: var(--ok-text);
+  --color-warn-text: var(--warn-text);
+  --color-danger-text: var(--danger-text);
+  --color-info-text: var(--info-text);
   --color-starter: var(--starter);
   --color-starter-soft: var(--starter-soft);
   --color-grower: var(--grower);
   --color-grower-soft: var(--grower-soft);
   --color-finisher: var(--finisher);
   --color-finisher-soft: var(--finisher-soft);
+  --color-compartment-1: var(--compartment-1);
+  --color-compartment-1-text: var(--compartment-1-text);
+  --color-compartment-2: var(--compartment-2);
+  --color-compartment-2-text: var(--compartment-2-text);
   --color-surface: var(--surface);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
@@ -93,6 +101,11 @@
   --danger-soft: oklch(0.95 0.035 27);
   --info: oklch(0.52 0.1 230);
   --info-soft: oklch(0.95 0.025 230);
+  /* Status text: AA (4.5:1+) on the soft tints, cards and surfaces. */
+  --ok-text: oklch(0.47 0.12 150);
+  --warn-text: oklch(0.5 0.11 65);
+  --danger-text: oklch(0.5 0.19 27);
+  --info-text: oklch(0.47 0.1 230);
 
   --starter: oklch(0.72 0.14 85);
   --starter-soft: oklch(0.96 0.05 90);
@@ -100,6 +113,13 @@
   --grower-soft: oklch(0.95 0.045 150);
   --finisher: oklch(0.55 0.11 50);
   --finisher-soft: oklch(0.95 0.03 55);
+
+  /* Feed compartments: 1 = green, 2 = orange. The fill marks the compartment
+     (dots, borders, tints); the text shade meets 4.5:1 on cards. */
+  --compartment-1: oklch(0.77 0.18 130);
+  --compartment-1-text: oklch(0.5 0.13 135);
+  --compartment-2: oklch(0.76 0.16 62);
+  --compartment-2-text: oklch(0.53 0.14 50);
 
   --chart-1: oklch(0.45 0.11 265);
   --chart-2: oklch(0.52 0.1 230);
@@ -142,9 +162,15 @@
   --warn-soft: oklch(0.32 0.06 80);
   --danger-soft: oklch(0.3 0.07 27);
   --info-soft: oklch(0.3 0.05 230);
+  --ok-text: oklch(0.8 0.13 150);
+  --warn-text: oklch(0.83 0.12 80);
+  --danger-text: oklch(0.78 0.12 27);
+  --info-text: oklch(0.8 0.08 230);
   --starter-soft: oklch(0.32 0.06 90);
   --grower-soft: oklch(0.3 0.06 150);
   --finisher-soft: oklch(0.3 0.05 55);
+  --compartment-1-text: oklch(0.82 0.15 130);
+  --compartment-2-text: oklch(0.82 0.12 65);
   --chart-1: oklch(0.75 0.1 265);
   --sidebar: oklch(0.13 0.04 265);
   --shadow-card: 0 1px 2px oklch(0 0 0 / 0.3), 0 4px 16px -8px oklch(0 0 0 / 0.5);

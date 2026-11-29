@@ -12,10 +12,10 @@ const toneText: Record<Tone, string> = {
   neutral: "text-muted-foreground",
 };
 const toneBg: Record<Tone, string> = {
-  ok: "bg-ok-soft text-ok",
-  warn: "bg-warn-soft text-warn",
-  danger: "bg-danger-soft text-danger",
-  info: "bg-info-soft text-info",
+  ok: "bg-ok-soft text-ok-text",
+  warn: "bg-warn-soft text-warn-text",
+  danger: "bg-danger-soft text-danger-text",
+  info: "bg-info-soft text-info-text",
   neutral: "bg-muted text-muted-foreground",
 };
 
@@ -25,13 +25,33 @@ export function healthTone(h: Health): Tone {
 
 export function Dot({ tone, pulse }: { tone: Tone; pulse?: boolean }) {
   return (
-    <span className={cn("inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-current", toneText[tone], pulse && "pulse-dot")} />
+    <span
+      className={cn(
+        "inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-current",
+        toneText[tone],
+        pulse && "pulse-dot",
+      )}
+    />
   );
 }
 
-export function Pill({ tone, children, className }: { tone: Tone; children: ReactNode; className?: string }) {
+export function Pill({
+  tone,
+  children,
+  className,
+}: {
+  tone: Tone;
+  children: ReactNode;
+  className?: string;
+}) {
   return (
-    <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold", toneBg[tone], className)}>
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold",
+        toneBg[tone],
+        className,
+      )}
+    >
       {children}
     </span>
   );
@@ -66,19 +86,35 @@ export function Card({ children, className }: { children: ReactNode; className?:
   return <div className={cn("card-surface p-5", className)}>{children}</div>;
 }
 
-export function CardTitle({ icon, children, right }: { icon?: ReactNode; children: ReactNode; right?: ReactNode }) {
+export function CardTitle({
+  icon,
+  children,
+  right,
+}: {
+  icon?: ReactNode;
+  children: ReactNode;
+  right?: ReactNode;
+}) {
   return (
     <div className="mb-4 flex items-center justify-between gap-3">
       <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-muted-foreground">
         {icon && <span className="shrink-0 text-primary">{icon}</span>}
-        <span className="truncate">{children}</span>
+        <h2 className="truncate font-sans tracking-normal">{children}</h2>
       </div>
       {right}
     </div>
   );
 }
 
-export function PageHeader({ title, subtitle, right }: { title: string; subtitle?: string; right?: ReactNode }) {
+export function PageHeader({
+  title,
+  subtitle,
+  right,
+}: {
+  title: string;
+  subtitle?: string;
+  right?: ReactNode;
+}) {
   return (
     <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
@@ -91,19 +127,42 @@ export function PageHeader({ title, subtitle, right }: { title: string; subtitle
 }
 
 export function Meter({ value, tone = "ok" }: { value: number; tone?: Tone }) {
-  const bar: Record<Tone, string> = { ok: "bg-ok", warn: "bg-warn", danger: "bg-danger", info: "bg-info", neutral: "bg-muted-foreground" };
+  const bar: Record<Tone, string> = {
+    ok: "bg-ok",
+    warn: "bg-warn",
+    danger: "bg-danger",
+    info: "bg-info",
+    neutral: "bg-muted-foreground",
+  };
   return (
     <div className="h-2.5 w-full overflow-hidden rounded-full bg-muted">
-      <div className={cn("h-full rounded-full transition-all", bar[tone])} style={{ width: `${Math.min(100, Math.max(0, value))}%` }} />
+      <div
+        className={cn("h-full rounded-full transition-all", bar[tone])}
+        style={{ width: `${Math.min(100, Math.max(0, value))}%` }}
+      />
     </div>
   );
 }
 
 export function DemoTag() {
-  return <span className="rounded-md border border-dashed px-2 py-0.5 text-[11px] font-medium text-muted-foreground">Demo data</span>;
+  return (
+    <span className="rounded-md border border-dashed px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+      Demo data
+    </span>
+  );
 }
 
-export function DeviceState({ label, on, total, reason }: { label: string; on: number; total: number; reason: string }) {
+export function DeviceState({
+  label,
+  on,
+  total,
+  reason,
+}: {
+  label: string;
+  on: number;
+  total: number;
+  reason: string;
+}) {
   const active = on > 0;
   return (
     <div className={cn("rounded-xl border p-4", active ? "border-ok/30 bg-ok-soft" : "bg-surface")}>

@@ -222,7 +222,7 @@ export function StandardsEditor({
 
 function FieldError({ text }: { text?: string | undefined }) {
   return text ? (
-    <span role="alert" className="mt-1 block text-xs text-destructive">
+    <span role="alert" className="mt-1 block text-xs text-danger-text">
       {text}
     </span>
   ) : null;

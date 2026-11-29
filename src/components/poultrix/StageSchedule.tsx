@@ -86,7 +86,7 @@ export function BatchDaySummary({ schedule }: { schedule: StageSchedule | null |
         </p>
       )}
       {overdue && (
-        <p role="status" className="rounded-lg border border-warn/40 bg-warn/10 p-2 text-warn">
+        <p role="status" className="rounded-lg border border-warn/40 bg-warn/10 p-2 text-warn-text">
           {overdue} check overdue: not confirmed for {schedule.overdueDays} day
           {schedule.overdueDays === 1 ? "" : "s"}.{last ? ` Last check ${last}.` : ""}
         </p>
@@ -131,7 +131,7 @@ export function BatchTimeline({
               <StageBadge stage={stage} />
               <p className="mt-2 text-sm">From day {fromDay ?? "—"}</p>
               <p
-                className={`text-xs ${state === "Overdue" ? "text-warn" : "text-muted-foreground"}`}
+                className={`text-xs ${state === "Overdue" ? "text-warn-text" : "text-muted-foreground"}`}
               >
                 {state}
               </p>

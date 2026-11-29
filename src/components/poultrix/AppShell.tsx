@@ -1,35 +1,74 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  LayoutDashboard, Bird, Wheat, Thermometer, ScanEye, Bell, Cpu, CalendarRange, LineChart, Settings, UserRound, Wifi,
+  LayoutDashboard,
+  Bird,
+  Wheat,
+  Thermometer,
+  ScanEye,
+  Bell,
+  Cpu,
+  CalendarRange,
+  LineChart,
+  Settings,
+  UserRound,
+  Wifi,
+  LayoutGrid,
 } from "lucide-react";
-import { farm } from "@/lib/demo-data";
 import { getMyFarm, type PoultrixFarm } from "@/lib/farm-store";
 import poultrixLogo from "@/assets/poultrix-logo.png";
 import { useLiveAlerts } from "@/lib/live-alerts";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useProfile } from "@/hooks/use-profile";
-import { useHardware, type Hardware } from "@/lib/live-hardware";
+import { stageName, useHardware, type Hardware } from "@/lib/live-hardware";
+import { usePiSnapshot } from "@/lib/pi-snapshot";
 import { StandardsOnboarding } from "@/components/poultrix/StandardsOnboarding";
 
 type SystemLink = { label: string; title: string; dot: string };
 
 /** Pi reachable + Arduino connected + Arduino sees the Pi heartbeat = Online. */
-function systemLink(hardware: Hardware | null, error: string | null, code: string | null): SystemLink {
+function systemLink(
+  hardware: Hardware | null,
+  error: string | null,
+  code: string | null,
+): SystemLink {
   if (!hardware) {
-    if (code === "NOT_APPROVED") return { label: "Not approved", title: "This account isn't approved for Poultrix", dot: "bg-amber-500" };
-    if (code === "AUTH_REQUIRED" || code === "SESSION_INVALID") return { label: "Signed out", title: "Sign in again to see live data", dot: "bg-amber-500" };
+    if (code === "NOT_APPROVED")
+      return {
+        label: "Not approved",
+        title: "This account isn't approved for Poultrix",
+        dot: "bg-warn",
+      };
+    if (code === "AUTH_REQUIRED" || code === "SESSION_INVALID")
+      return { label: "Signed out", title: "Sign in again to see live data", dot: "bg-warn" };
     return error
-      ? { label: "Pi offline", title: `Raspberry Pi unreachable (${error})`, dot: "bg-red-500" }
+      ? { label: "Pi offline", title: `Raspberry Pi unreachable (${error})`, dot: "bg-danger" }
       : { label: "Checking…", title: "Contacting the Raspberry Pi", dot: "bg-muted-foreground" };
   }
   if (hardware.connected !== true || hardware.arduinoOnline === false) {
-    return { label: "Arduino offline", title: "Pi reachable; Arduino not connected", dot: "bg-red-500" };
+    return {
+      label: "Arduino offline",
+      title: "Pi reachable; Arduino not connected",
+      dot: "bg-danger",
+    };
   }
   if (hardware.piSeenByArduino === false) {
-    return { label: "Connecting…", title: "Arduino connected; waiting for it to see the Pi heartbeat", dot: "bg-amber-500" };
+    return {
+      label: "Connecting…",
+      title: "Arduino connected; waiting for it to see the Pi heartbeat",
+      dot: "bg-warn",
+    };
   }
-  return { label: "Online", title: "Pi and Arduino connected; automatic control", dot: "bg-green-500" };
+  return { label: "Online", title: "Pi and Arduino connected; automatic control", dot: "bg-ok" };
+}
+
+/** Clock time of the last snapshot, or "—" when there is none. */
+function snapshotTime(at: string | number | null | undefined): string {
+  if (at == null) return "—";
+  const when = new Date(at);
+  return Number.isNaN(when.getTime())
+    ? "—"
+    : when.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
 const NAV = [
@@ -50,7 +89,7 @@ const MOBILE = [
   { to: "/feeding", label: "Feed", icon: Wheat },
   { to: "/environment", label: "Climate", icon: Thermometer },
   { to: "/ai-stage", label: "AI Stage", icon: ScanEye },
-  { to: "/more", label: "More", icon: Settings },
+  { to: "/more", label: "More", icon: LayoutGrid },
 ] as const;
 
 function Logo() {
@@ -72,9 +111,30 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { profile, avatarUrl } = useProfile();
   // Read-only status: Poultrix is always automatic, there is no mode to switch.
   const { data: hardware, error: hardwareError, errorCode } = useHardware();
+  // Header context from the shared snapshot: batch day (Pi schedule), the
+  // confirmed stage (Arduino) and when the Pi produced this snapshot.
+  const { snapshot, updatedAt } = usePiSnapshot();
+  const batchDay = snapshot?.ai?.schedule?.batchDay;
+  const confirmedStage = stageName(hardware?.stage);
+  const lastUpdate = snapshotTime(snapshot ? (snapshot.generatedAt ?? updatedAt) : null);
   const link = systemLink(hardware, hardwareError, errorCode);
   const [savedFarm, setSavedFarm] = useState<PoultrixFarm | null>(null);
-  useEffect(() => { let mounted=true; const refresh=()=>{getMyFarm().then(f=>{if(mounted)setSavedFarm(f);}).catch(console.error);};refresh();window.addEventListener("poultrix:farm-updated",refresh);return()=>{mounted=false;window.removeEventListener("poultrix:farm-updated",refresh);};},[]);
+  useEffect(() => {
+    let mounted = true;
+    const refresh = () => {
+      getMyFarm()
+        .then((f) => {
+          if (mounted) setSavedFarm(f);
+        })
+        .catch(console.error);
+    };
+    refresh();
+    window.addEventListener("poultrix:farm-updated", refresh);
+    return () => {
+      mounted = false;
+      window.removeEventListener("poultrix:farm-updated", refresh);
+    };
+  }, []);
 
   return (
     <div className="min-h-screen lg:grid lg:grid-cols-[260px_1fr]">
@@ -87,27 +147,44 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Link
                 key={to}
                 to={to}
-                className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
-                  on ? "bg-sidebar-accent text-sidebar-accent-foreground" : "opacity-80 hover:bg-sidebar-accent/60 hover:opacity-100"
+                className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-[background-color,opacity] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring ${
+                  on
+                    ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                    : "opacity-80 hover:bg-sidebar-accent/60 hover:opacity-100"
                 }`}
               >
                 <Icon className={`h-[18px] w-[18px] ${on ? "text-sidebar-primary" : ""}`} />
                 <span className="flex-1">{label}</span>
                 {to === "/alerts" && active > 0 && (
-                  <span className="rounded-full bg-sidebar-primary px-2 text-xs font-bold text-sidebar-primary-foreground">{active}</span>
+                  <span className="rounded-full bg-sidebar-primary px-2 text-xs font-bold text-sidebar-primary-foreground">
+                    {active}
+                  </span>
                 )}
               </Link>
             );
           })}
         </nav>
-        <Link to="/profile" className="mt-4 flex items-center gap-3 rounded-lg border border-sidebar-border p-3 hover:bg-sidebar-accent/60">
+        <Link
+          to="/profile"
+          className="mt-4 flex items-center gap-3 rounded-lg border border-sidebar-border p-3 transition-colors hover:bg-sidebar-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+        >
           <Avatar className="h-9 w-9 bg-sidebar-accent">
-            {avatarUrl && <AvatarImage src={avatarUrl} alt={profile?.full_name || "Profile photo"} className="object-cover" />}
-            <AvatarFallback className="bg-sidebar-accent"><UserRound className="h-4 w-4" /></AvatarFallback>
+            {avatarUrl && (
+              <AvatarImage
+                src={avatarUrl}
+                alt={profile?.full_name || "Profile photo"}
+                className="object-cover"
+              />
+            )}
+            <AvatarFallback className="bg-sidebar-accent">
+              <UserRound className="h-4 w-4" />
+            </AvatarFallback>
           </Avatar>
           <div className="min-w-0 text-sm">
             <div className="truncate font-semibold">{profile?.full_name || "My profile"}</div>
-            <div className="truncate text-xs opacity-70">{savedFarm?.location ?? "Farm location unavailable"}</div>
+            <div className="truncate text-xs opacity-70">
+              {savedFarm?.location ?? "Farm location unavailable"}
+            </div>
           </div>
         </Link>
       </aside>
@@ -117,42 +194,49 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
             <div className="min-w-0">
               <div className="truncate font-semibold">{savedFarm?.name ?? "Poultrix"}</div>
-              <div className="truncate text-xs text-muted-foreground">{farm.batch} · {farm.stage} (AI)</div>
+              <div className="truncate text-xs text-muted-foreground">
+                {typeof batchDay === "number" ? `Day ${batchDay}` : "Day —"} ·{" "}
+                {confirmedStage ? `${confirmedStage} (AI)` : "—"}
+              </div>
             </div>
             <div className="flex shrink-0 items-center gap-2">
               <Link
                 to="/alerts"
                 aria-label={`${active} active alert${active === 1 ? "" : "s"}`}
                 title="Alerts"
-                className={`relative grid h-10 w-10 place-items-center rounded-full border bg-card transition-colors hover:bg-accent ${path.startsWith("/alerts") ? "text-primary" : "text-foreground"}`}
+                className={`relative grid h-10 w-10 place-items-center rounded-full border bg-card transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${path.startsWith("/alerts") ? "text-primary" : "text-foreground"}`}
               >
                 <Bell className={`h-5 w-5 ${active > 0 ? "bell-ring" : ""}`} />
                 {active > 0 && (
-                  <span className="absolute -right-1 -top-1 grid h-5 min-w-5 place-items-center rounded-full bg-danger px-1 text-[10px] font-bold text-danger-foreground">
+                  <span className="absolute -right-1 -top-1 grid h-5 min-w-5 place-items-center rounded-full bg-danger px-1 text-[10px] font-bold tabular-nums text-destructive-foreground">
                     {active}
                   </span>
                 )}
               </Link>
-              <div className="flex flex-col items-end gap-1">
-                <div
-                  role="status"
-                  aria-live="polite"
-                  aria-label={`System status: ${link.label}`}
-                  title={link.title}
-                  className="flex items-center gap-2 rounded-full border bg-card px-3 py-1.5 text-xs font-medium"
-                >
-                  <span className={`h-2.5 w-2.5 rounded-full ${link.dot}`} />
-                  <span>{link.label}</span>
-                  <Wifi className="hidden h-3.5 w-3.5 text-muted-foreground sm:block" />
-                  <span className="hidden text-muted-foreground sm:inline">· {farm.lastUpdate}</span>
-                </div>
+              <div
+                role="status"
+                aria-live="polite"
+                aria-label={`System status: ${link.label}`}
+                title={link.title}
+                className="flex items-center gap-2 rounded-full border bg-card px-3 py-1.5 text-xs font-medium"
+              >
+                <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${link.dot}`} />
+                <span>{link.label}</span>
+                <Wifi className="hidden h-3.5 w-3.5 text-muted-foreground sm:block" />
+                <span className="hidden text-muted-foreground sm:inline">
+                  · updated {lastUpdate}
+                </span>
               </div>
             </div>
           </div>
         </header>
         {errorCode === "NOT_APPROVED" && (
-          <div role="alert" className="border-b bg-amber-50 px-4 py-2 text-center text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">
-            Account not approved. Ask the farm owner to add your email before you can see live data or control hardware.
+          <div
+            role="alert"
+            className="border-b border-warn/30 bg-warn-soft px-4 py-2 text-center text-sm text-foreground"
+          >
+            Account not approved. Ask the farm owner to add your email before you can see live data
+            or control hardware.
           </div>
         )}
         <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8">{children}</main>
@@ -163,7 +247,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         {MOBILE.map(({ to, label, icon: Icon }) => {
           const on = to === "/" ? path === "/" : path.startsWith(to);
           return (
-            <Link key={to} to={to} className={`relative flex flex-col items-center gap-1 py-2.5 text-[11px] font-semibold ${on ? "text-primary" : "text-muted-foreground"}`}>
+            <Link
+              key={to}
+              to={to}
+              className={`relative flex flex-col items-center gap-1 py-2.5 text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${on ? "text-primary" : "text-muted-foreground"}`}
+            >
               <Icon className="h-5 w-5" />
               {label}
             </Link>

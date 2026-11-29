@@ -144,7 +144,7 @@ export function AutoFeedingCard() {
       <CardTitle {...(state ? { right: <Pill tone={state.tone}>{state.text}</Pill> } : {})}>
         Automatic feeding
       </CardTitle>
-      {error && <p className="text-sm text-danger">{error}</p>}
+      {error && <p className="text-sm text-danger-text">{error}</p>}
       {data && (
         <>
           <p className="text-sm text-muted-foreground">
@@ -245,7 +245,7 @@ export function AutoFeedingCard() {
                   <span
                     className={
                       session.result === "fault"
-                        ? "text-danger"
+                        ? "text-danger-text"
                         : session.result === "skipped" || session.result === "missed"
                           ? "text-muted-foreground"
                           : ""

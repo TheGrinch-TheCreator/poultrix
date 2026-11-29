@@ -29,8 +29,8 @@ function LiveCompartmentManager(){
   <div><h2 className="text-xl font-bold">Feed compartments</h2><p className="text-sm text-muted-foreground">Independent feed assignments and refill ledger • physical dispensing locked during calibration</p></div>
   {error&&<div role="alert" className="rounded-lg border border-red-400 p-3 text-sm text-red-600">{error}</div>}
   <div className="grid gap-4 md:grid-cols-2">
-  {[1,2].map(id=>{const c=data?.compartments.find(x=>x.id===id);const green=id===1;return <div key={id} className="rounded-2xl border p-5 space-y-4" style={{borderColor:green?"#8acb32":"#f59a30",background:green?"rgba(138,203,50,.07)":"rgba(245,154,48,.07)"}}>
-   <div className="flex items-center gap-3"><span className="h-5 w-5 rounded-md" style={{background:green?"#8acb32":"#f59a30"}}/><h3 className="font-bold">Compartment {id}</h3></div>
+  {[1,2].map(id=>{const c=data?.compartments.find(x=>x.id===id);const green=id===1;return <div key={id} className="rounded-2xl border p-5 space-y-4" style={{borderColor:green?"var(--compartment-1)":"var(--compartment-2)",background:`color-mix(in oklab, ${green?"var(--compartment-1)":"var(--compartment-2)"} 7%, transparent)`}}>
+   <div className="flex items-center gap-3"><span className="h-5 w-5 rounded-md" style={{background:green?"var(--compartment-1)":"var(--compartment-2)"}}/><h3 className="font-bold">Compartment {id}</h3></div>
    <label className="block text-sm font-medium">Feed type</label>
    <select aria-label={`Compartment ${id} feed`} className="w-full rounded-lg border bg-background p-2" disabled={busy||!data} value={c?.feedId||""} onChange={e=>{const feedId=e.target.value;const feedName=data?.feeds.find(f=>f.id===feedId)?.name??feedId;
       if(c&&c.feedId!==feedId&&c.estimatedGrams){
@@ -63,7 +63,6 @@ import { farm, feed, feedHistory, feedingEvents, stageInfo } from "@/lib/demo-da
 import { Card, CardTitle, DemoTag, Meter, PageHeader, Pill, StageBadge } from "@/components/poultrix/ui";
 import { DeclarationForm, FeedHoldAlert, FeedSchedulePanel, FeedStockPanel, LeftoverNotice, MaeCard } from "@/components/poultrix/v3";
 import { FeedBars } from "@/components/poultrix/charts";
-import { StandardsBadge } from "@/components/poultrix/StandardsBadge";
 
 export const Route = createFileRoute("/feeding")({
   head: () => ({
@@ -80,5 +79,5 @@ export const Route = createFileRoute("/feeding")({
 const STEPS = ["Growth stage", "Feed type", "Target amount", "Gates open", "Weighing", "Target reached", "Complete"];
 
 function FeedingPage() {
- return <main className="space-y-4"><div className="flex justify-end"><StandardsBadge /></div><AutoFeedingCard /><LiveCompartmentManager /><FeedingPlanner manual /></main>;
+ return <main className="space-y-4"><AutoFeedingCard /><LiveCompartmentManager /><FeedingPlanner manual /></main>;
 }

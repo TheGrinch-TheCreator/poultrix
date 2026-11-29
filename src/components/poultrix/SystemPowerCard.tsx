@@ -125,7 +125,7 @@ export function SystemPowerCard() {
       {banner && (
         <p
           role="status"
-          className="mt-3 rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm text-warn"
+          className="mt-3 rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm text-warn-text"
         >
           {banner}
         </p>
@@ -139,7 +139,7 @@ export function SystemPowerCard() {
           Restart system
         </button>
         <button
-          className="rounded-lg border border-danger/50 px-4 py-2 text-sm font-medium text-danger disabled:opacity-40 hover:bg-danger/10"
+          className="rounded-lg border border-danger/50 px-4 py-2 text-sm font-medium text-danger-text disabled:opacity-40 hover:bg-danger/10"
           disabled={busy || dispensing || !!pending}
           onClick={() => void run("power-off")}
         >

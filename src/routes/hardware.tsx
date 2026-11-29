@@ -41,7 +41,7 @@ function ComponentRow({ item }: { item: Component }) {
   return (
     <li className="flex items-start justify-between gap-3 border-b py-3 last:border-b-0">
       <div className="flex min-w-0 items-start gap-3">
-        <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${item.condition === "problem" ? "text-destructive" : "text-muted-foreground"}`} />
+        <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${item.condition === "problem" ? "text-danger-text" : "text-muted-foreground"}`} />
         <div className="min-w-0">
           <div className="font-semibold">{item.name}</div>
           <div className="text-xs text-muted-foreground">{item.detail}</div>
@@ -114,8 +114,8 @@ function HardwarePage() {
             <div key={condition} className="rounded-lg bg-surface p-3"><div className="text-2xl font-bold">{count(condition)}</div><div className="text-xs text-muted-foreground">{label[condition]}</div></div>
           ))}
         </div>
-        {issues.length > 0 && <div className="mt-4 rounded-lg border border-destructive/30 p-3 text-sm"><div className="font-semibold text-destructive">Reported problems</div><ul className="mt-2 list-inside list-disc">{issues.map((issue, i) => <li key={i}>{issue}</li>)}</ul></div>}
-        {healthError && <p className="mt-3 text-sm text-destructive">Health endpoint unavailable: {healthError}</p>}
+        {issues.length > 0 && <div className="mt-4 rounded-lg border border-destructive/30 p-3 text-sm"><div className="font-semibold text-danger-text">Reported problems</div><ul className="mt-2 list-inside list-disc">{issues.map((issue, i) => <li key={i}>{issue}</li>)}</ul></div>}
+        {healthError && <p className="mt-3 text-sm text-danger-text">Health endpoint unavailable: {healthError}</p>}
         {!live && <p className="mt-3 text-xs text-muted-foreground">Sensor readings appear once the Arduino is connected. Unknown does not automatically mean faulty.</p>}
         <p className="mt-3 flex items-center gap-2 text-xs text-muted-foreground"><RefreshCw className="h-3.5 w-3.5" /> Automatic refresh every 3 seconds. Relay and servo statuses are commands/reports, not proof of physical movement.</p>
       </Card>

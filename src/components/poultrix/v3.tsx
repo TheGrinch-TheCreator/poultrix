@@ -110,7 +110,7 @@ export function LeftoverNotice() {
   if (!feed.leftover.detected) return null;
   return (
     <div className="flex items-start gap-3 rounded-xl border border-info/40 bg-info-soft p-4 text-sm">
-      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-info" />
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-info-text" />
       <span><b>Leftover feed detected</b> — session amount adjusted from {feed.leftover.from}g to {feed.leftover.to}g.</span>
     </div>
   );
@@ -239,7 +239,7 @@ export function DeclarationForm() {
       >
         Confirm Refill
       </button>
-      {done && <p className="mt-2 text-sm font-medium text-ok">Saved. Stock levels updated{!s.hold && " — feeding can continue"}.</p>}
+      {done && <p className="mt-2 text-sm font-medium text-ok-text">Saved. Stock levels updated{!s.hold && " — feeding can continue"}.</p>}
     </Card>
   );
 }
@@ -250,7 +250,7 @@ export function FeedHoldAlert() {
   if (!s.hold) return null;
   return (
     <div role="alert" className="rounded-xl border-2 border-danger bg-danger-soft p-5">
-      <div className="text-xs font-bold uppercase tracking-wider text-danger">Action required</div>
+      <div className="text-xs font-bold uppercase tracking-wider text-danger-text">Action required</div>
       <div className="mt-1 font-display text-xl font-bold">Stage transition detected: Grower → Finisher</div>
       <p className="mt-1 text-sm">Next feeding session is <b>ON HOLD</b>. Please refill one compartment with Finisher Pellet and update the feed type declaration.</p>
       <button onClick={openDeclare} className="mt-3 h-11 rounded-xl bg-danger px-5 font-semibold text-primary-foreground">Update Feed Types</button>
