@@ -141,6 +141,13 @@ function Dashboard() {
         alerts={alerts}
         acknowledged={acknowledged}
         climateFine={system.state === "online" && inRange}
+        tempOutside={
+          high
+            ? `${display(temp, " °C")}, above the target`
+            : low
+              ? `${display(temp, " °C")}, below the target`
+              : null
+        }
         tempText={inRange ? `${display(temp, " °C")} in range` : null}
         flock={[batchDay !== null ? `Day ${batchDay}` : null, stage].filter(Boolean).join(", ")}
         feedingPlan={feedingPlan}
@@ -284,53 +291,8 @@ function Dashboard() {
 
 const SEVERITY_RANK: Record<LiveAlert["severity"], number> = { critical: 0, warning: 1, info: 2 };
 
-/** Farm-language headline and detail for the alerts the status line can repeat. */
-const PLAIN_ALERTS: Record<string, { title: string; detail: string }> = {
-  "arduino-disconnected": {
-    title: "Controller not connected",
-    detail: "Live readings stop until the Arduino reconnects to the Raspberry Pi.",
-  },
-  "dht22-no-reading": {
-    title: "Temperature sensor not reporting",
-    detail: "Temperature or humidity is missing from the controller.",
-  },
-  "ldr-no-reading": {
-    title: "Light sensor not reporting",
-    detail: "The controller isn't sending a light reading.",
-  },
-  "ai-error": { title: "Camera check failed", detail: "The last stage check reported an error." },
-  "ai-model-unavailable": {
-    title: "Stage camera AI isn't running",
-    detail: "Stage checks can't run until it's back.",
-  },
-  "weight-fault": { title: "Feed scale problem", detail: "A scale reading looks wrong." },
-  "camera-offline": {
-    title: "Camera not available",
-    detail: "The stage camera isn't responding. Live view and stage checks pause until it's back.",
-  },
-  "internet-unavailable": {
-    title: "Farm internet is down",
-    detail: "The farm keeps running; remote updates may stop until the connection is back.",
-  },
-  "health-check-unavailable": {
-    title: "System check unavailable",
-    detail: "The Raspberry Pi couldn't report its health. Details are on System Status.",
-  },
-};
+/** The alert's own farm-language wording (live-alerts.ts is the single source). */
 function plainAlert(alert: LiveAlert): { title: string; detail: string } {
-  const known = PLAIN_ALERTS[alert.id];
-  if (known) return known;
-  const gate = /^gate-(\d+)-fault$/.exec(alert.id);
-  if (gate)
-    return {
-      title: `Feeding gate ${gate[1]} problem`,
-      detail: "The gate reported a fault. Check it before the next feeding.",
-    };
-  if (alert.id.startsWith("health-"))
-    return {
-      title: "System health issue",
-      detail: "The Raspberry Pi reported a problem. Details are on System Status.",
-    };
   return { title: alert.title, detail: alert.description };
 }
 function topAlert(list: LiveAlert[]): LiveAlert | undefined {
@@ -349,6 +311,7 @@ function StatusLine({
   alerts,
   acknowledged,
   climateFine,
+  tempOutside,
   tempText,
   flock,
   feedingPlan,
@@ -357,6 +320,8 @@ function StatusLine({
   alerts: LiveAlert[];
   acknowledged: LiveAlert[];
   climateFine: boolean;
+  /** A live temperature outside its target that hasn't been out long enough to alert yet. */
+  tempOutside: string | null;
   tempText: string | null;
   flock: string;
   feedingPlan: FeedingPlan | null | undefined;
@@ -434,6 +399,11 @@ function StatusLine({
     icon = <RefreshCw className="h-6 w-6" aria-hidden="true" />;
     headline = "Connecting to the controller…";
     detail = "The Arduino is connected and waiting for the Raspberry Pi's signal.";
+  } else if (tempOutside) {
+    tone = "warn";
+    icon = <AlertTriangle className="h-6 w-6" aria-hidden="true" />;
+    headline = "Watching the temperature";
+    detail = `${tempOutside}. An alert follows if it stays there.`;
   } else if (!climateFine) {
     tone = "neutral";
     icon = <Clock className="h-6 w-6" aria-hidden="true" />;
