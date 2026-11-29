@@ -17,8 +17,10 @@ export function useAI() {
  const [busy,setBusy]=useState(false); const [actionError,setActionError]=useState<string|null>(null);
  // While your own 30-second check runs, refresh every second so the votes
  // count up live (30 extra requests per check, only when pressed).
- const classify=async()=>{setBusy(true);const live=setInterval(()=>void refreshSnapshot(),CHECK_REFRESH_MS);try{await piFetch("/ai/classify",{method:"POST"});setActionError(null);await refreshSnapshot()}catch(e){setActionError(piErrorMessage(e))}finally{clearInterval(live);setBusy(false)}};
- return { data: snapshot?.ai ?? null, error: actionError ?? (error ? piErrorMessage(error) : null), busy, classify };
+ const classify=async()=>{setBusy(true);setActionError(null);const live=setInterval(()=>void refreshSnapshot(),CHECK_REFRESH_MS);try{await piFetch("/ai/classify",{method:"POST"});setActionError(null);await refreshSnapshot()}catch(e){setActionError(piErrorMessage(e))}finally{clearInterval(live);setBusy(false)}};
+ // `checkError`: the last Camera check failed (cleared when a new one starts);
+ // `connectionError`: the farm can't be reached. `error` is either, as before.
+ return { data: snapshot?.ai ?? null, error: actionError ?? (error ? piErrorMessage(error) : null), checkError: actionError, connectionError: error ? piErrorMessage(error) : null, busy, classify };
 }
 export const display=(v:number|null|undefined,unit="")=>typeof v==="number"&&Number.isFinite(v)?`${v.toFixed(1)}${unit}`:"—";
 // Owner choice (SPEC-stage-schedule §9, option 2): the main app shows an AI
