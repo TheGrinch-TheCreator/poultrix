@@ -1,6 +1,6 @@
 // Automatic feeding (SPEC-auto-feeding A4): owner switch, next session and
 // today's sessions with reasons. Data from /api/pi/feeding/sessions (30 s).
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Card, CardTitle, Pill } from "@/components/poultrix/ui";
 import { piErrorMessage, piJson } from "@/lib/pi-client";
 import { usePiResource } from "@/lib/live-endpoints";
@@ -38,7 +38,8 @@ const RESULT_LABEL: Record<FeedingSessionRecord["result"], string> = {
 const grams = (value: number | null | undefined) =>
   typeof value === "number" ? `${Math.round(value)} g` : "—";
 
-export function AutoFeedingCard() {
+/** `isOwner`: switching automatic feeding and Feed now are owner actions. */
+export function AutoFeedingCard({ isOwner }: { isOwner: boolean | null }) {
   const { data, error, reload } = usePiResource<AutomaticStatus>("/feeding/sessions", 30_000);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -69,8 +70,8 @@ export function AutoFeedingCard() {
     if (
       !(await ask(
         topUp
-          ? `Feed now? The Pi tops the trough up to one session amount (${grams(data.targetGrams)}) for the confirmed stage.`
-          : `Feed now? The Pi dispenses one session amount (${grams(data.targetGrams)}) for the confirmed stage, even if the trough still has feed.`,
+          ? `Feed now? Poultrix tops the trough up to one session amount (${grams(data.targetGrams)}) for the confirmed stage.`
+          : `Feed now? Poultrix dispenses one session amount (${grams(data.targetGrams)}) for the confirmed stage, even if the trough still has feed.`,
         "Feed now",
       ))
     )
@@ -105,7 +106,13 @@ export function AutoFeedingCard() {
     }
   }
 
-  // While a manual feed runs, check every 3 s until it is recorded.
+  // Move keyboard focus to an in-card question as soon as it opens.
+  const questionYes = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (question) questionYes.current?.focus();
+  }, [question]);
+
+  // While a Feed now runs, check every 3 s until it is recorded (stops by itself).
   const manualRunning = !!data?.manualRunning;
   useEffect(() => {
     if (!manualRunning) return;
@@ -115,8 +122,8 @@ export function AutoFeedingCard() {
 
   async function setEnabled(enabled: boolean) {
     const prompt = enabled
-      ? "Turn automatic feeding ON? At each session time the Pi dispenses the full session amount for the confirmed stage, unless the trough is clearly full."
-      : "Turn automatic feeding OFF?";
+      ? "Turn automatic feeding on? At each session time Poultrix dispenses the full session amount for the confirmed stage, unless the trough is clearly full."
+      : "Turn automatic feeding off?";
     setMessage(null);
     if (!(await ask(prompt, enabled ? "Turn on" : "Turn off"))) return;
     setBusy(true);
@@ -173,56 +180,67 @@ export function AutoFeedingCard() {
                 {data.active && data.next
                   ? new Date(data.next).toLocaleString(undefined, {
                       weekday: "short",
-                      hour: "2-digit",
+                      hour: "numeric",
                       minute: "2-digit",
                     })
                   : "—"}
               </p>
             </div>
           </div>
-          <div className="mt-4 flex flex-wrap gap-2">
-            {data.enabled ? (
-              <button
-                className="rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-40 hover:bg-muted"
-                disabled={busy || !!question}
-                onClick={() => void setEnabled(false)}
-              >
-                Turn off
-              </button>
-            ) : (
-              <button
-                className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-40"
-                disabled={busy || !!question || !!data.lockedReason}
-                onClick={() => void setEnabled(true)}
-              >
-                Turn on
-              </button>
-            )}
-            {!data.active && (
-              <button
-                className="rounded-lg border border-primary px-4 py-2 text-sm font-semibold text-primary disabled:opacity-40 hover:bg-muted"
-                disabled={busy || !!question || manualRunning || !data.targetGrams}
-                onClick={() => void feedNow()}
-              >
-                {manualRunning ? "Feeding…" : `Feed now (${grams(data.targetGrams)})`}
-              </button>
-            )}
-          </div>
+          {isOwner === false && (
+            <p className="mt-4 text-sm text-muted-foreground">
+              Only the farm owner can switch automatic feeding or use Feed now.
+            </p>
+          )}
+          {isOwner && (
+            <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+              {data.enabled ? (
+                <button
+                  className="h-12 rounded-lg border px-5 text-sm font-medium disabled:opacity-40 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  disabled={busy || !!question}
+                  onClick={() => void setEnabled(false)}
+                >
+                  Turn off
+                </button>
+              ) : (
+                <button
+                  className="h-12 rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  disabled={busy || !!question || !!data.lockedReason}
+                  onClick={() => void setEnabled(true)}
+                >
+                  Turn on
+                </button>
+              )}
+              {!data.active && (
+                <button
+                  className="h-12 rounded-lg border border-primary px-5 text-sm font-semibold text-primary disabled:opacity-40 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  disabled={busy || !!question || manualRunning || !data.targetGrams}
+                  onClick={() => void feedNow()}
+                >
+                  {manualRunning ? "Feeding…" : `Feed now (${grams(data.targetGrams)})`}
+                </button>
+              )}
+            </div>
+          )}
           {question && (
             <div
               role="alertdialog"
-              className="mt-3 rounded-lg border border-primary bg-surface p-3"
+              className="mt-3 rounded-xl border border-primary bg-surface p-4"
+              onKeyDown={(event) => {
+                if (event.key === "Escape") question.answer(false);
+              }}
             >
               <p className="text-sm">{question.text}</p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button
-                  className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground"
+                  ref={questionYes}
+                  className="h-12 rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   onClick={() => question.answer(true)}
                 >
                   {question.yes}
                 </button>
                 <button
-                  className="rounded-lg border px-4 py-2 text-sm font-medium hover:bg-muted"
+                  className="h-12 rounded-lg border px-5 text-sm font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   onClick={() => question.answer(false)}
                 >
                   Cancel
@@ -251,7 +269,7 @@ export function AutoFeedingCard() {
                           : ""
                     }
                   >
-                    {session.manual ? "Manual: " : ""}
+                    {session.manual ? "Feed now: " : ""}
                     {RESULT_LABEL[session.result]}
                     {session.dispensedGrams ? ` ${grams(session.dispensedGrams)}` : ""}
                   </span>

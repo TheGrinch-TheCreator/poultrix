@@ -1,43 +1,309 @@
-import { useEffect, useState } from "react";
-import { piFetch } from "@/lib/pi-client";
-import { refreshSnapshot } from "@/lib/pi-snapshot";
-import { Card, CardTitle } from "@/components/poultrix/ui";
+// Manual (supervised) dispense, shown under Feeding → Advanced. Owner only in
+// the UI. Requests: the feeding plan once a minute (compartments come from the
+// page's own inventory poll); the dispense job only while one is running.
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { usePiResource } from "@/lib/live-endpoints";
+import { piErrorMessage, piFetch } from "@/lib/pi-client";
 
-type AssignedCompartment = { id:number; feedId:string; feed:{name:string;stages:string[]}|null };
-type InventoryAssignments = { compartments:AssignedCompartment[] };
+type AssignedCompartment = {
+  id: number;
+  feedId: string;
+  feed: { name: string; stages: string[] } | null;
+};
+export type InventoryAssignments = { compartments: AssignedCompartment[] };
+type Plan = { targetGrams: number | null };
+type Job = {
+  status: string;
+  targetGrams: number | null;
+  measuredGrams: number | null;
+  error: string | null;
+  compartment: number | null;
+  automationCommissioned: boolean;
+};
 
-type Plan = { birdCount:number|null;batchStartDate:string|null;batchAgeDays:number|null;ageBracket:string|null;confirmedStage:string;feedPerBirdDailyGrams:number|null;feedPerBirdSessionGrams:number|null;dailyFlockGrams:number|null;targetGrams:number|null;sessionsPerDay:number|null;times:string[];selectedCompartment:number|null;estimatedSeconds:number|null;automationStatus:string;troughCalibration?:{zeroOffsetRaw:number;countsPerGram:number;referenceMassGrams:number;twoPointMeasured:boolean;commissioned:boolean;verificationRequired:boolean};dispensingRatesCommissioned?:boolean };
-const fmt=(n:number|null|undefined)=>n==null?"—":n.toLocaleString(undefined,{maximumFractionDigits:2});
-export function FeedingPlanner({editable=false,manual=false}:{editable?:boolean;manual?:boolean}) {
- const [plan,setPlan]=useState<Plan|null>(null);const [birds,setBirds]=useState("");const [date,setDate]=useState("");const [error,setError]=useState("");const [saving,setSaving]=useState(false);const [notice,setNotice]=useState("");
- const [assignments,setAssignments]=useState<InventoryAssignments|null>(null);const [comp,setComp]=useState("1");const [grams,setGrams]=useState("");const [preview,setPreview]=useState("");const [job,setJob]=useState<{status:string;targetGrams:number|null;measuredGrams:number|null;error:string|null;compartment:number|null;automationCommissioned:boolean}|null>(null);const [busy,setBusy]=useState(false);
- async function load(){try{const r=await piFetch(`/feeding/config`,{cache:"no-store"});if(!r.ok)throw Error(`API HTTP ${r.status}`);const d=await r.json() as Plan;setPlan(d);setBirds(v=>v||String(d.birdCount??""));setDate(v=>v||d.batchStartDate||"");setError("");}catch(e){setError(e instanceof Error?e.message:"API unavailable");}}
- useEffect(()=>{void load();const t=setInterval(()=>void load(),30000);return()=>clearInterval(t)},[]);
- async function save(){setSaving(true);try{const r=await piFetch(`/feeding/config`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({birdCount:Number(birds),batchStartDate:date,times:[]})});
-  const d=await r.json();if(!r.ok)throw Error(d.error||"Save failed");setPlan(d);setBirds(String(d.birdCount??birds));
-  // Saving only adjusts the date / bird count; the stage and AI checks are untouched.
-  setNotice(d.newBatch?.adjusted?"Batch date corrected. The stage and AI checks are unchanged.":"Saved.");window.dispatchEvent(new Event("poultrix:feeding-updated"));void refreshSnapshot();setError("");}catch(e){setError(e instanceof Error?e.message:"Save failed");}finally{setSaving(false)}}
- async function startBatch(){if(!date||!window.confirm(`Start a NEW batch on ${date}?
+/** Upper limit for one supervised dispense (a session is ~100–300 g for this flock). */
+const MAX_MANUAL_GRAMS = 1000;
+const JOB_POLL_MS = 3000;
 
-The house is set to Starter and an AI check starts now. Use "Save" instead if you only want to correct the date.`))return;setSaving(true);try{
-  const r=await piFetch(`/feeding/batch/start`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({batchStartDate:date,confirm:"NEW_BATCH"})});const d=await r.json();const nb=d.newBatch;
-  setNotice(nb.status==="applied"||nb.status==="already_starter"?`New batch started (day ${nb.batchDay}). The house is on Starter; ${nb.analysis==="daily_check_started"?"the AI stage check is running now.":"a camera check is running now."}`:`New batch saved, but the stage could not be set to Starter (${String(nb.status).replaceAll("_"," ")}).`);
-  await load();window.dispatchEvent(new Event("poultrix:feeding-updated"));void refreshSnapshot();setError("");}catch(e){setError(e instanceof Error?e.message:"Could not start a new batch");}finally{setSaving(false)}}
- useEffect(()=>{if(!manual)return;let active=true;async function pollAssignments(){try{const r=await piFetch(`/feeding/inventory`,{cache:"no-store"});if(r.ok&&active)setAssignments(await r.json());}catch{}}void pollAssignments();const timer=setInterval(()=>void pollAssignments(),10000);return()=>{active=false;clearInterval(timer)}},[manual]);
- useEffect(()=>{if(!manual)return;let active=true;async function poll(){try{const r=await piFetch(`/feeding/job`,{cache:"no-store"});if(r.ok&&active)setJob(await r.json());}catch{}}void poll();const t=setInterval(()=>void poll(),3000);return()=>{active=false;clearInterval(t)}},[manual]);
- async function startDispense(){if(!window.confirm(`Dispense ${grams} g from compartment ${comp}? Confirm gates are clear and hardware is supervised.`))return;setBusy(true);try{const r=await piFetch(`/feeding/manual/start`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({compartment:Number(comp),targetGrams:Number(grams)})});const d=await r.json();if(!r.ok)throw Error(d.error||"Dispensing rejected");setPreview("Dispensing requested. Watch the measured progress below.");}catch(e){setPreview(e instanceof Error?e.message:"Request failed")}finally{setBusy(false)}}
- async function stopDispense(){try{const r=await piFetch(`/feeding/job/stop`,{method:"POST"});if(!r.ok)throw Error("Stop request failed");setPreview("Stop requested; verify gates physically closed.")}catch(e){setPreview(e instanceof Error?e.message:"Stop failed")}}
- async function getPreview(){try{const r=await piFetch(`/feeding/manual/preview`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({compartment:Number(comp),targetGrams:Number(grams)})});const d=await r.json();if(!r.ok)throw Error(d.error||"Preview failed");setPreview(`${fmt(d.targetGrams)} g from Compartment ${d.compartment} ≈ ${fmt(d.estimatedSeconds)} seconds (estimate only). ${d.stageCompatible?"Feed is stage-compatible.":"Warning: compartment feed is not confirmed compatible."}`);}catch(e){setPreview(e instanceof Error?e.message:"Preview failed")}}
- return <Card>{manual?<CardTitle>Manual dispense target</CardTitle>:<CardTitle>AI-confirmed feeding schedule</CardTitle>}
- {error&&<p role="alert" className="mt-2 text-sm text-danger-text">{error}</p>}
- {manual&&plan?.troughCalibration&&<div className="mt-3 rounded-lg border p-3 text-sm"><p className="font-medium">Trough calibration: 500 g two-point measurement recorded</p><p className="text-muted-foreground">Zero offset: {plan.troughCalibration.zeroOffsetRaw.toLocaleString()} raw · Factor: {plan.troughCalibration.countsPerGram} counts/g</p><p className="text-muted-foreground">{plan.troughCalibration.commissioned?"Live trough verification acknowledged.":"Trough reading is monitoring-only and does not block timed dispensing."} {plan.dispensingRatesCommissioned?"Dispensing rates acknowledged.":"Dispensing rates are set on the Raspberry Pi."}</p></div>}
- {!manual&&<>
- {editable&&<div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-sm">Number of birds<input type="number" min="1" value={birds} onChange={e=>setBirds(e.target.value)} className="mt-1 w-full rounded-lg border bg-background p-2"/></label><label className="text-sm">Batch start date<input type="date" value={date} onChange={e=>setDate(e.target.value)} className="mt-1 w-full rounded-lg border bg-background p-2"/></label><div><button disabled={saving||Number(birds)<1||!date} onClick={()=>void save()} className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50">Save (bird count / correct date)</button><button disabled={saving||!date} onClick={()=>void startBatch()} className="ml-2 rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-50 hover:bg-muted">Start new batch</button>{notice&&<p role="status" className="mt-2 text-sm text-muted-foreground">{notice}</p>}</div></div>}
- <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">{[["Confirmed stage",plan?.confirmedStage||"—"],["Batch age",plan?.batchAgeDays?`Day ${plan.batchAgeDays}`:"—"],["Sessions/day",fmt(plan?.sessionsPerDay)],["Per bird/session",`${fmt(plan?.feedPerBirdSessionGrams)} g`],["Daily flock target",`${fmt(plan?.dailyFlockGrams)} g`],["Per session",`${fmt(plan?.targetGrams)} g`],["Compartment",fmt(plan?.selectedCompartment)],["Estimated duration",`${fmt(plan?.estimatedSeconds)} s`]].map(([k,v])=><div key={k} className="rounded-lg bg-surface p-3"><p className="text-xs text-muted-foreground">{k}</p><p className="mt-1 font-semibold">{v}</p></div>)}</div>
- <p className="mt-3 text-sm">{plan?.ageBracket||"Awaiting a confirmed stage to determine the fixed allowance."} · {fmt(plan?.feedPerBirdDailyGrams)} g/bird/day</p>
- <div className="mt-3 flex flex-wrap gap-2">{plan?.times?.map(t=><span key={t} className="rounded-full border px-3 py-1 text-sm">{t}</span>)}</div>
- <p className="mt-3 text-xs text-muted-foreground">{plan?.automationStatus==="COMMISSIONED"?"Sessions and amounts follow the active stage standards; automatic feeding is switched on the Feeding page.":"Schedule preview only. Automatic feeding is locked until the timed-feed check passes."} Confirmed Arduino stage selects the fixed daily allowance. The batch start date is day 1 of the stage schedule. Saving only corrects it; Start new batch sets Starter and starts an AI check (owner only).</p>
- </>}
- {manual&&<div className="mt-4"><p className="text-sm text-muted-foreground">Select a compartment and review its assigned feed type before dispensing.</p><div className="mt-2 grid gap-3 sm:grid-cols-2"><label className="text-sm">Compartment<select value={comp} onChange={e=>setComp(e.target.value)} className="mt-1 w-full rounded-lg border bg-background p-2">{[1,2].map(id=>{const assigned=assignments?.compartments?.find(c=>c.id===id);return <option key={id} value={String(id)}>Compartment {id} — {assigned?.feed?.name||"Unassigned feed"}</option>})}</select><span className="mt-2 flex items-center gap-2 text-xs"><span className="inline-block h-3 w-3 rounded-full" style={{backgroundColor:comp==="1"?"var(--compartment-1)":"var(--compartment-2)"}}/><span>Compartment {comp} · {assignments?.compartments?.find(c=>String(c.id)===comp)?.feed?.name||"Feed not assigned"}</span></span></label><label className="text-sm">Target grams<input type="number" min="1" value={grams} onChange={e=>setGrams(e.target.value)} className="mt-1 w-full rounded-lg border bg-background p-2"/></label></div><button onClick={()=>void getPreview()} disabled={Number(grams)<=0} className="mt-3 rounded-lg border px-4 py-2 text-sm disabled:opacity-50">Calculate dispense time</button>{preview&&<p className="mt-2 text-sm">{preview}</p>}<div className="mt-3 flex flex-wrap gap-2"><button disabled={busy||Number(grams)<1||Number(grams)>10000||job?.status==="running"||job?.status==="starting"} onClick={()=>void startDispense()} className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50">Dispense feed (supervised)</button><button onClick={()=>void stopDispense()} className="rounded-lg border border-destructive px-4 py-2 text-sm text-danger-text">STOP gates</button></div><div role="status" className="mt-3 rounded-lg border p-3 text-sm"><p>Hardware: {job?.status||"Waiting"} · Compartment {job?.compartment??"—"}</p><p>Estimated dispensed: {fmt(job?.estimatedDispensedGrams)} g / {fmt(job?.targetGrams)} g target</p>{job?.error&&<p role="alert" className="text-danger-text">{job.error}</p>}</div><p className="mt-2 text-xs text-muted-foreground">Manual dispensing uses full target grams and the measured compartment rate, regardless of trough leftovers. Trough weight is monitoring-only. LIVE healthy hardware is required.{plan?.automationStatus==="COMMISSIONED"?"":" Automatic feeding remains locked."}</p></div>}
- </Card>
+const fmt = (n: number | null | undefined) =>
+  n == null ? "—" : n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+const running = (job: Job | null) => job?.status === "running" || job?.status === "starting";
+
+async function postJson<T>(path: string, body: unknown): Promise<T> {
+  const response = await piFetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return (await response.json()) as T;
+}
+
+export function FeedingPlanner({
+  isOwner,
+  assignments,
+}: {
+  manual?: boolean;
+  isOwner: boolean | null;
+  assignments: InventoryAssignments | null;
+}) {
+  const { data: plan } = usePiResource<Plan>("/feeding/config", 60_000);
+  const [comp, setComp] = useState("1");
+  const [grams, setGrams] = useState("");
+  const [preview, setPreview] = useState("");
+  const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [job, setJob] = useState<Job | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+
+  // One look at the job on open; then every 3 s only while a dispense runs.
+  const [watching, setWatching] = useState(true);
+  useEffect(() => {
+    if (!watching) return;
+    let active = true;
+    const poll = async () => {
+      try {
+        const response = await piFetch(`/feeding/job`, { cache: "no-store" });
+        const next = (await response.json()) as Job;
+        if (!active) return;
+        setJob(next);
+        if (!running(next)) setWatching(false);
+      } catch {
+        if (active) setWatching(false);
+      }
+    };
+    void poll();
+    const timer = setInterval(() => void poll(), JOB_POLL_MS);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [watching]);
+
+  useEffect(() => {
+    if (confirming) confirmRef.current?.focus();
+  }, [confirming]);
+
+  const target = Number(grams);
+  const gramsProblem =
+    grams === ""
+      ? null
+      : !Number.isFinite(target) || target < 1
+        ? "Enter at least 1 g."
+        : target > MAX_MANUAL_GRAMS
+          ? `Enter ${MAX_MANUAL_GRAMS.toLocaleString()} g or less for one dispense.`
+          : null;
+  const gramsOk = grams !== "" && !gramsProblem;
+  const assigned = assignments?.compartments?.find((c) => String(c.id) === comp);
+  const isRunning = running(job);
+
+  async function getPreview() {
+    setPreview("");
+    try {
+      const d = await postJson<{
+        targetGrams: number;
+        compartment: number;
+        estimatedSeconds: number;
+        stageCompatible: boolean;
+      }>(`/feeding/manual/preview`, { compartment: Number(comp), targetGrams: target });
+      setPreview(
+        `${fmt(d.targetGrams)} g from compartment ${d.compartment} takes about ${fmt(d.estimatedSeconds)} s (estimate). ${d.stageCompatible ? "The feed suits the current stage." : "Warning: this compartment's feed isn't marked for the current stage."}`,
+      );
+    } catch (cause) {
+      setPreview(piErrorMessage(cause));
+    }
+  }
+
+  async function startDispense() {
+    setConfirming(false);
+    setBusy(true);
+    setMessage(null);
+    try {
+      await postJson(`/feeding/manual/start`, { compartment: Number(comp), targetGrams: target });
+      setMessage({ tone: "ok", text: "Dispensing started. Watch the progress below." });
+      setWatching(true);
+    } catch (cause) {
+      setMessage({ tone: "error", text: piErrorMessage(cause) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function stopDispense() {
+    try {
+      await piFetch(`/feeding/job/stop`, { method: "POST" });
+      setMessage({ tone: "ok", text: "Stop sent. Check that the gates are closed." });
+      setWatching(true);
+    } catch (cause) {
+      setMessage({
+        tone: "error",
+        text: `${piErrorMessage(cause)} If the gates are still open, use Stop again or switch off the feeder.`,
+      });
+    }
+  }
+
+  if (isOwner === false) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Only the farm owner can dispense feed by hand.
+      </p>
+    );
+  }
+  if (isOwner === null) {
+    return <p className="text-sm text-muted-foreground">Checking your account…</p>;
+  }
+
+  const inputClass =
+    "mt-1 h-12 w-full rounded-lg border bg-background px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+  return (
+    <div>
+      <p className="text-sm text-muted-foreground">
+        Dispense a set amount from one compartment while someone watches the feeder.
+        {typeof plan?.targetGrams === "number" ? ` One session is ${fmt(plan.targetGrams)} g.` : ""}
+      </p>
+      <div className="mt-3 grid gap-4 sm:grid-cols-2">
+        <label className="text-sm font-medium">
+          Compartment
+          <select value={comp} onChange={(e) => setComp(e.target.value)} className={inputClass}>
+            {[1, 2].map((id) => {
+              const a = assignments?.compartments?.find((c) => c.id === id);
+              return (
+                <option key={id} value={String(id)}>
+                  Compartment {id} — {a?.feed?.name || "no feed assigned"}
+                </option>
+              );
+            })}
+          </select>
+          <span className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+            <span
+              className={`inline-block h-3 w-3 rounded-full ${comp === "1" ? "bg-compartment-1" : "bg-compartment-2"}`}
+              aria-hidden="true"
+            />
+            {assigned?.feed?.name || "Feed not assigned"}
+          </span>
+        </label>
+        <label className="text-sm font-medium">
+          Amount (g)
+          <input
+            type="text"
+            inputMode="numeric"
+            value={grams}
+            onChange={(e) => {
+              setGrams(e.target.value.trim());
+              setPreview("");
+              setConfirming(false);
+            }}
+            aria-invalid={!!gramsProblem}
+            aria-describedby={gramsProblem ? "manual-grams-error" : undefined}
+            className={inputClass}
+          />
+          {gramsProblem && (
+            <span id="manual-grams-error" className="mt-1 block text-xs text-danger-text">
+              {gramsProblem}
+            </span>
+          )}
+        </label>
+      </div>
+
+      <div className="mt-4 flex flex-col gap-3 sm:flex-row">
+        <Button
+          variant="outline"
+          size="lg"
+          className="h-12"
+          disabled={!gramsOk}
+          onClick={() => void getPreview()}
+        >
+          How long will it take?
+        </Button>
+        <Button
+          size="lg"
+          className="h-12"
+          disabled={busy || !gramsOk || isRunning || confirming}
+          onClick={() => setConfirming(true)}
+        >
+          Dispense…
+        </Button>
+      </div>
+      {preview && <p className="mt-2 text-sm">{preview}</p>}
+
+      {confirming && (
+        <div
+          role="alertdialog"
+          aria-label="Confirm dispense"
+          className="mt-3 rounded-xl border border-warn/40 bg-warn-soft p-4"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setConfirming(false);
+          }}
+        >
+          <p className="text-sm">
+            Dispense <strong>{fmt(target)} g</strong> from compartment {comp} now? Make sure the
+            gates are clear and someone is watching the feeder.
+          </p>
+          <div className="mt-3 flex flex-col gap-3 sm:flex-row">
+            <Button
+              ref={confirmRef}
+              size="lg"
+              className="h-12"
+              onClick={() => void startDispense()}
+            >
+              Dispense {fmt(target)} g
+            </Button>
+            <Button
+              variant="outline"
+              size="lg"
+              className="h-12"
+              onClick={() => setConfirming(false)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <div role="status" className="mt-4 rounded-xl border bg-surface p-4 text-sm">
+        <p>
+          {isRunning
+            ? `Dispensing from compartment ${job?.compartment ?? "—"}…`
+            : job?.status
+              ? `Feeder: ${job.status === "idle" ? "ready" : job.status}`
+              : "Feeder: —"}
+        </p>
+        {isRunning || job?.measuredGrams != null ? (
+          <p className="text-muted-foreground">
+            Measured so far: {fmt(job?.measuredGrams)} g of {fmt(job?.targetGrams)} g
+          </p>
+        ) : null}
+        {job?.error && (
+          <p role="alert" className="mt-1 text-danger-text">
+            {job.error}
+          </p>
+        )}
+      </div>
+      {message && (
+        <p
+          role={message.tone === "error" ? "alert" : "status"}
+          className={`mt-2 text-sm ${message.tone === "error" ? "font-medium text-danger-text" : ""}`}
+        >
+          {message.text}
+        </p>
+      )}
+
+      {/* Stop sits apart from Dispense so it can't be hit by mistake, and is never disabled. */}
+      <div className="mt-6 border-t pt-4">
+        <Button
+          variant="destructive"
+          size="lg"
+          className="h-12 w-full sm:w-auto"
+          onClick={() => void stopDispense()}
+        >
+          Stop the gates
+        </Button>
+        <p className="mt-2 text-xs text-muted-foreground">
+          Asks the feeder to close the gates and stop the dispense right away.
+        </p>
+      </div>
+    </div>
+  );
 }

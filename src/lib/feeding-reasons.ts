@@ -23,7 +23,7 @@ export const FEEDING_REASON: Record<string, string> = {
   trough_full: "trough already full",
   trough_unreadable: "trough scale unreadable, fed the full amount",
   cap_reached: "10 s gate limit reached",
-  maintenance_active: "maintenance was open",
+  maintenance_active: "the feeder was paused for a check",
   controller_not_ready: "controller not ready",
   feeding_busy: "another feed was running",
   no_stage_compatible_compartment: "no compartment with feed for this stage",

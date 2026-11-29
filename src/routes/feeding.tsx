@@ -1,83 +1,562 @@
-import { FeedingPlanner } from "@/components/poultrix/FeedingPlanner";
-import { AutoFeedingCard } from "@/components/poultrix/AutoFeedingCard";
-import { useEffect, useState } from "react";
-import { piFetch } from "@/lib/pi-client";
-
-type WeightSensor = { status:string; raw:number|null; weightGrams:number|null; updatedAt:string|null };
-type WeightReadings = { connected:boolean; hopper:WeightSensor; trough:WeightSensor };
-
-type Feed = { id:string; name:string; stages:string[] };
-type Compartment = { id:number; feedId:string; feed:Feed|null; estimatedGrams:number|null; lowFeed:boolean; stageCompatible:boolean };
-type Inventory = { feeds:Feed[]; compartments:Compartment[]; confirmedStage:string; eligibleCompartments:number[]; selectedCompartment:number|null; combinedActualGrams:number|null; combinedWeightStatus:string|null; combinedEstimatedGrams:number|null; discrepancyGrams:number|null; automaticFeedingEnabled:boolean; alerts:{type:string;message:string;compartment?:number}[];refills:{compartment:number;kilograms:number;timestamp:string}[] };
-
-function LiveCompartmentManager(){
- const [data,setData]=useState<Inventory|null>(null);
- const [weights,setWeights]=useState<WeightReadings|null>(null);
- const [weightError,setWeightError]=useState("");
- const [error,setError]=useState("");
- const [busy,setBusy]=useState(false);
- const [refills,setRefills]=useState<Record<number,string>>({1:"",2:""});
- const [name,setName]=useState("");
- const [stages,setStages]=useState<string[]>([]);
- const [starting,setStarting]=useState<Record<number,string>>({1:"",2:""});
- const load=async()=>{try{const r=await piFetch(`/feeding/inventory`,{cache:"no-store"});if(!r.ok)throw Error(`Backend HTTP ${r.status}`);setData(await r.json());setError("");}catch(e){setError(e instanceof Error?e.message:"Connection failed");}};
- const loadWeights=async()=>{try{const r=await piFetch(`/feeding/weight`,{cache:"no-store"});if(!r.ok)throw Error(`HTTP ${r.status}`);setWeights(await r.json());setWeightError("");}catch(e){setWeightError(e instanceof Error?e.message:"Sensor connection failed");}};
- useEffect(()=>{void load();void loadWeights();const timer=setInterval(()=>{void load();void loadWeights();},2000);return()=>clearInterval(timer);},[]);
- const post=async(path:string,payload:unknown)=>{setBusy(true);try{const r=await piFetch(`/feeding/inventory/${path}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});const result=await r.json();if(!r.ok)throw Error(result.error||`HTTP ${r.status}`);setError("");await load();}catch(e){setError(e instanceof Error?e.message:"Operation failed");}finally{setBusy(false);}};
- const kg=(v:number|null)=>v===null?"Not initialized":`${(v/1000).toFixed(2)} kg estimated`;
- return <section className="mb-6 space-y-4">
-  <div><h2 className="text-xl font-bold">Feed compartments</h2><p className="text-sm text-muted-foreground">Independent feed assignments and refill ledger • physical dispensing locked during calibration</p></div>
-  {error&&<div role="alert" className="rounded-lg border border-red-400 p-3 text-sm text-red-600">{error}</div>}
-  <div className="grid gap-4 md:grid-cols-2">
-  {[1,2].map(id=>{const c=data?.compartments.find(x=>x.id===id);const green=id===1;return <div key={id} className="rounded-2xl border p-5 space-y-4" style={{borderColor:green?"var(--compartment-1)":"var(--compartment-2)",background:`color-mix(in oklab, ${green?"var(--compartment-1)":"var(--compartment-2)"} 7%, transparent)`}}>
-   <div className="flex items-center gap-3"><span className="h-5 w-5 rounded-md" style={{background:green?"var(--compartment-1)":"var(--compartment-2)"}}/><h3 className="font-bold">Compartment {id}</h3></div>
-   <label className="block text-sm font-medium">Feed type</label>
-   <select aria-label={`Compartment ${id} feed`} className="w-full rounded-lg border bg-background p-2" disabled={busy||!data} value={c?.feedId||""} onChange={e=>{const feedId=e.target.value;const feedName=data?.feeds.find(f=>f.id===feedId)?.name??feedId;
-      if(c&&c.feedId!==feedId&&c.estimatedGrams){
-       // Owner, 2026-11-08: switching feed type means the compartment was emptied and refilled.
-       const answer=window.prompt(`Compartment ${id} still has ${(c.estimatedGrams/1000).toFixed(2)} kg of ${c.feed?.name??c.feedId} recorded.\n\nIf you emptied it and filled it with ${feedName}, enter how many kg of ${feedName} are in it now:`);
-       if(answer===null)return;const kgNow=Number(answer);
-       if(!Number.isFinite(kgNow)||kgNow<0||kgNow>100){setError("Enter the kilograms now in the compartment (0-100).");return}
-       void post("assign",{compartment:id,feedId,emptied:true,kilograms:kgNow});return}
-      void post("assign",{compartment:id,feedId})}}>{data?.feeds.map(f=><option key={f.id} value={f.id}>{f.name} — {f.stages.join("/")}</option>)}</select>
-   <p className="text-sm">{kg(c?.estimatedGrams??null)}</p>
-   <p className="text-xs text-muted-foreground">Estimated from refill records, not individually measured by a load cell.</p>
-   <p className={`text-sm font-medium ${c?.stageCompatible?"text-green-700":"text-orange-700"}`}>{c?.stageCompatible?"Compatible with confirmed stage":"Not compatible with confirmed stage"}{data?.selectedCompartment===id?" · used for the next feeding":""}</p>
-   {c&&!(c as Compartment&{gateMeasured?:boolean}).gateMeasured&&<p className="text-xs text-muted-foreground">Gate output not measured yet: automatic feeding uses this compartment only when the other one isn't suitable.</p>}
-   {c?.lowFeed&&<p className="text-sm font-semibold text-red-600">Low estimated feed — refill soon</p>}
-   <div className="flex gap-2"><input aria-label={`Refill compartment ${id} kilograms`} type="number" min="0.01" max="100" step="0.01" placeholder="Refill kg" className="min-w-0 flex-1 rounded-lg border bg-background p-2" value={refills[id]} onChange={e=>setRefills(p=>({...p,[id]:e.target.value}))}/><button className="rounded-lg bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50" disabled={busy||!data||!(Number(refills[id])>0)} onClick={()=>{if(window.confirm(`Confirm adding ${refills[id]} kg to compartment ${id}?`))void post("refill",{compartment:id,kilograms:Number(refills[id])}).then(()=>setRefills(p=>({...p,[id]:""})));}}>Record refill</button></div>
-   <p className="text-xs text-muted-foreground">Five servos • PCA9685 {id===1?"CH 0–4":"CH 11–15"} • closed 0°, open 90°</p>
-  </div>})}
-  </div>
-  <div className="rounded-xl border p-4 space-y-3"><h3 className="font-semibold">Live load cell readings</h3><p className="text-xs text-muted-foreground">Read directly from Arduino through the Raspberry Pi, refreshed every 2 seconds.</p>{weightError&&<p role="alert" className="text-sm text-red-600">{weightError}</p>}<div className="grid gap-3 md:grid-cols-2">{(["hopper","trough"] as const).map(sensor=>{const reading=weights?.[sensor];const grams=reading?.weightGrams;const connected=weights?.connected;return <div key={sensor} className="rounded-lg border p-3 space-y-1"><h4 className="font-medium capitalize">{sensor} weight</h4><p className="text-xl font-semibold">{connected&&grams!=null?(sensor==="trough"?`${Math.round(grams)} g`:`${(grams/1000).toFixed(3)} kg`):(sensor==="trough"?"-- g":"-- kg")}</p><p className="text-xs">Status: {connected?(reading?.status??"WAITING"):"DISCONNECTED"}</p><p className="text-xs text-muted-foreground">Raw: {reading?.raw??"--"}</p><p className="text-xs text-muted-foreground">Last reading: {reading?.updatedAt?new Date(reading.updatedAt).toLocaleTimeString():"Waiting"}</p></div>;})}</div></div>
-  <div className="rounded-xl border p-4 space-y-2"><h3 className="font-semibold">Combined hopper sensor</h3><p className="text-lg font-bold">{data?.combinedActualGrams==null?"Actual weight unavailable":`${(data.combinedActualGrams/1000).toFixed(2)} kg actual`}</p><p className="text-sm">Combined inventory estimate: {kg(data?.combinedEstimatedGrams??null)}</p><p className="text-sm">Confirmed chicken stage: {data?.confirmedStage||"Unknown"} • Eligible compartment(s): {data?.eligibleCompartments.join(", ")||"None"}</p>{data?.discrepancyGrams!=null&&<p className="text-sm">Actual minus estimated: {(data.discrepancyGrams/1000).toFixed(2)} kg</p>}{data?.alerts.map((a,i)=><p key={i} role="status" className="text-sm text-orange-700">{a.message}{a.compartment?` (Compartment ${a.compartment})`:""}</p>)}</div>
-  {data?.compartments.some(c=>c.estimatedGrams===null)&&<div className="rounded-xl border p-4 space-y-3"><h3 className="font-semibold">Initialize verified starting stock</h3><p className="text-xs text-muted-foreground">Enter the measured feed quantities in BOTH compartments before using refill tracking. This replaces prior estimates.</p><div className="grid grid-cols-2 gap-3">{[1,2].map(id=><label key={id} className="text-sm">Compartment {id} (kg)<input type="number" min="0" max="100" step="0.01" className="mt-1 w-full rounded-lg border bg-background p-2" value={starting[id]} onChange={e=>setStarting(p=>({...p,[id]:e.target.value}))}/></label>)}</div><button className="rounded-lg border px-3 py-2 disabled:opacity-50" disabled={busy||[1,2].some(id=>starting[id]===""||!Number.isFinite(Number(starting[id]))||Number(starting[id])<0)} onClick={()=>{if(window.confirm("Confirm both starting quantities are verified?"))void post("initialize",{kilograms:[Number(starting[1]),Number(starting[2])]});}}>Initialize inventory</button></div>}
-  <div className="rounded-xl border p-4 space-y-3"><h3 className="font-semibold">Create custom feed</h3><input aria-label="Custom feed name" className="w-full rounded-lg border bg-background p-2" placeholder="Custom feed name" value={name} onChange={e=>setName(e.target.value)}/><p className="text-sm">Confirm the stages this feed is suitable for:</p><div className="flex flex-wrap gap-4">{["STARTER","GROWER","FINISHER"].map(s=><label key={s} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={stages.includes(s)} onChange={e=>setStages(p=>e.target.checked?[...p,s]:p.filter(v=>v!==s))}/>{s}</label>)}</div><button className="rounded-lg border px-3 py-2 disabled:opacity-50" disabled={busy||!name.trim()||!stages.length} onClick={()=>void post("feed",{name:name.trim(),stages}).then(()=>{setName("");setStages([]);})}>Save custom feed</button></div>
-  <p className="text-xs text-muted-foreground">Refill quantities are user-entered estimates. Automatic dispensing is disabled until servo travel, dispense rates, and inventory reconciliation are calibrated.</p>
- </section>;
-}
-
 import { createFileRoute } from "@tanstack/react-router";
-import { Check } from "lucide-react";
-import { farm, feed, feedHistory, feedingEvents, stageInfo } from "@/lib/demo-data";
-import { Card, CardTitle, DemoTag, Meter, PageHeader, Pill, StageBadge } from "@/components/poultrix/ui";
-import { DeclarationForm, FeedHoldAlert, FeedSchedulePanel, FeedStockPanel, LeftoverNotice, MaeCard } from "@/components/poultrix/v3";
-import { FeedBars } from "@/components/poultrix/charts";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import { AutoFeedingCard } from "@/components/poultrix/AutoFeedingCard";
+import { FeedingPlanner } from "@/components/poultrix/FeedingPlanner";
+import { Card, CardTitle, PageHeader } from "@/components/poultrix/ui";
+import { useOwner } from "@/components/poultrix/use-owner";
+import { usePiResource } from "@/lib/live-endpoints";
+import { piErrorMessage, piFetch } from "@/lib/pi-client";
+import { usePiSnapshot } from "@/lib/pi-snapshot";
+import { grams as readingGrams, type WeightPayload, type WeightReading } from "@/lib/live-weights";
 
 export const Route = createFileRoute("/feeding")({
   head: () => ({
     meta: [
       { title: "Feeding — POULTRIX" },
-      { name: "description", content: "Stage-based feed dispensing, compartment levels, trough weight and feeding accuracy." },
+      {
+        name: "description",
+        content: "Automatic feeding, feed stock in each compartment, refills and the trough.",
+      },
       { property: "og:title", content: "Feeding — POULTRIX" },
-      { property: "og:description", content: "Stage-based feed dispensing, compartment levels, trough weight and feeding accuracy." },
+      {
+        property: "og:description",
+        content: "Automatic feeding, feed stock in each compartment, refills and the trough.",
+      },
     ],
   }),
   component: FeedingPage,
 });
 
-const STEPS = ["Growth stage", "Feed type", "Target amount", "Gates open", "Weighing", "Target reached", "Complete"];
+type Feed = { id: string; name: string; stages: string[] };
+type Compartment = {
+  id: number;
+  feedId: string;
+  feed: Feed | null;
+  estimatedGrams: number | null;
+  lowFeed: boolean;
+  stageCompatible: boolean;
+  gateMeasured?: boolean;
+};
+type Inventory = {
+  feeds: Feed[];
+  compartments: Compartment[];
+  confirmedStage: string;
+  eligibleCompartments: number[];
+  selectedCompartment: number | null;
+  combinedActualGrams: number | null;
+  combinedWeightStatus: string | null;
+  combinedEstimatedGrams: number | null;
+  discrepancyGrams: number | null;
+  automaticFeedingEnabled: boolean;
+  alerts: { type: string; message: string; compartment?: number }[];
+  refills: { compartment: number; kilograms: number; timestamp: string }[];
+};
+
+const STAGE_NAME: Record<string, string> = {
+  STARTER: "Starter",
+  GROWER: "Grower",
+  FINISHER: "Finisher",
+};
+const stageList = (stages: string[]) =>
+  stages.map((s) => STAGE_NAME[s.toUpperCase()] ?? s).join(" / ");
+const kg = (grams: number | null | undefined, digits = 1) =>
+  grams == null ? "—" : `${(grams / 1000).toFixed(digits)} kg`;
+
+const inputClass =
+  "mt-1 h-12 w-full rounded-lg border bg-background px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[invalid=true]:border-danger";
+
+function compartmentColor(id: number) {
+  return id === 1 ? "var(--compartment-1)" : "var(--compartment-2)";
+}
+
+/** Inline yes/no step inside a card (never a browser pop-up). Focus moves to it. */
+function InlineConfirm({
+  children,
+  yes,
+  busy,
+  onYes,
+  onCancel,
+}: {
+  children: ReactNode;
+  yes: string;
+  busy: boolean;
+  onYes: () => void;
+  onCancel: () => void;
+}) {
+  const yesRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    yesRef.current?.focus();
+  }, []);
+  return (
+    <div
+      role="alertdialog"
+      className="rounded-xl border border-warn/40 bg-warn-soft p-4"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !busy) onCancel();
+      }}
+    >
+      <div className="text-sm">{children}</div>
+      <div className="mt-3 flex flex-col gap-3 sm:flex-row">
+        <Button ref={yesRef} size="lg" className="h-12" disabled={busy} onClick={onYes}>
+          {busy ? "Saving…" : yes}
+        </Button>
+        <Button variant="outline" size="lg" className="h-12" disabled={busy} onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function kgProblem(value: string, allowZero: boolean): string | null {
+  if (value.trim() === "") return "Enter the kilograms.";
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "Enter a number of kilograms, like 2.5.";
+  if (n < 0 || (!allowZero && n === 0))
+    return allowZero ? "Enter 0 or more." : "Enter more than 0.";
+  if (n > 100) return "Enter 100 kg or less.";
+  return null;
+}
+
+function CompartmentCard({
+  id,
+  data,
+  busy,
+  post,
+}: {
+  id: number;
+  data: Inventory | null;
+  busy: boolean;
+  post: (path: string, payload: unknown) => Promise<boolean>;
+}) {
+  const c = data?.compartments.find((x) => x.id === id);
+  const color = compartmentColor(id);
+  const [pendingFeed, setPendingFeed] = useState<string | null>(null);
+  const [kgNow, setKgNow] = useState("");
+  const [refill, setRefill] = useState("");
+  const [confirmRefill, setConfirmRefill] = useState(false);
+  const pendingName = data?.feeds.find((f) => f.id === pendingFeed)?.name ?? pendingFeed;
+  const kgNowProblem = kgProblem(kgNow, true);
+  const refillProblem = refill === "" ? null : kgProblem(refill, false);
+
+  return (
+    <div
+      className="space-y-4 rounded-xl border p-5"
+      style={{ borderColor: color, background: `color-mix(in oklab, ${color} 7%, transparent)` }}
+    >
+      <div className="flex items-center gap-3">
+        <span className="h-5 w-5 rounded-md" style={{ background: color }} aria-hidden="true" />
+        <h3 className="font-bold">Compartment {id}</h3>
+        {data?.selectedCompartment === id && (
+          <span className="ml-auto text-xs font-semibold text-muted-foreground">
+            Next feeding uses this one
+          </span>
+        )}
+      </div>
+
+      <div>
+        <p className="num text-4xl font-extrabold">
+          {!data ? "—" : c?.estimatedGrams == null ? "Not set up" : kg(c.estimatedGrams)}
+        </p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Worked out from refills and feeds, not weighed.
+        </p>
+        {c?.lowFeed && (
+          <p className="mt-1 text-sm font-semibold text-danger-text">Running low: refill soon.</p>
+        )}
+      </div>
+
+      <label className="block text-sm font-medium">
+        Feed type
+        <select
+          aria-label={`Compartment ${id} feed`}
+          className={inputClass}
+          disabled={busy || !data || pendingFeed !== null}
+          value={c?.feedId || ""}
+          onChange={(e) => {
+            const feedId = e.target.value;
+            if (c && c.feedId !== feedId && c.estimatedGrams) {
+              // Owner, 2026-11-08: switching feed type means the compartment was
+              // emptied and refilled, so ask for the kilograms now in it first.
+              setPendingFeed(feedId);
+              setKgNow("");
+              return;
+            }
+            void post("assign", { compartment: id, feedId });
+          }}
+        >
+          {!data && <option value="">Checking…</option>}
+          {data?.feeds.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.name} — {stageList(f.stages)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p
+        className={`text-sm font-medium ${!data ? "text-muted-foreground" : c?.stageCompatible ? "text-ok-text" : "text-warn-text"}`}
+      >
+        {!data
+          ? "Checking…"
+          : c?.stageCompatible
+            ? "Suits the current stage"
+            : "Not for the current stage"}
+      </p>
+      {c && c.gateMeasured === false && (
+        <p className="text-xs text-muted-foreground">
+          Automatic feeding uses this compartment only when the other one isn't suitable, until its
+          gates have been measured.
+        </p>
+      )}
+
+      {pendingFeed !== null && c && (
+        <InlineConfirm
+          yes="Save new feed"
+          busy={busy}
+          onCancel={() => setPendingFeed(null)}
+          onYes={() => {
+            if (kgNowProblem) return;
+            void post("assign", {
+              compartment: id,
+              feedId: pendingFeed,
+              emptied: true,
+              kilograms: Number(kgNow),
+            }).then((ok) => ok && setPendingFeed(null));
+          }}
+        >
+          <p>
+            Compartment {id} still has {kg(c.estimatedGrams, 2)} of {c.feed?.name ?? c.feedId}{" "}
+            recorded. If you emptied it and filled it with <strong>{pendingName}</strong>, how many
+            kg are in it now?
+          </p>
+          <label className="mt-3 block text-sm font-medium">
+            Kilograms of {pendingName} now
+            <input
+              type="text"
+              inputMode="decimal"
+              value={kgNow}
+              onChange={(e) => setKgNow(e.target.value)}
+              aria-invalid={kgNow !== "" && !!kgNowProblem}
+              className={inputClass}
+            />
+            {kgNow !== "" && kgNowProblem && (
+              <span className="mt-1 block text-xs text-danger-text">{kgNowProblem}</span>
+            )}
+          </label>
+        </InlineConfirm>
+      )}
+
+      {!confirmRefill ? (
+        <div>
+          <label className="block text-sm font-medium">
+            Add a refill (kg)
+            <input
+              aria-label={`Refill compartment ${id} kilograms`}
+              type="text"
+              inputMode="decimal"
+              placeholder="e.g. 2.5"
+              className={inputClass}
+              value={refill}
+              onChange={(e) => setRefill(e.target.value)}
+              aria-invalid={!!refillProblem}
+            />
+          </label>
+          {refillProblem && <p className="mt-1 text-xs text-danger-text">{refillProblem}</p>}
+          <Button
+            size="lg"
+            className="mt-3 h-12 w-full sm:w-auto"
+            disabled={busy || !data || refill === "" || !!refillProblem}
+            onClick={() => setConfirmRefill(true)}
+          >
+            Record refill…
+          </Button>
+        </div>
+      ) : (
+        <InlineConfirm
+          yes={`Add ${refill} kg`}
+          busy={busy}
+          onCancel={() => setConfirmRefill(false)}
+          onYes={() =>
+            void post("refill", { compartment: id, kilograms: Number(refill) }).then((ok) => {
+              if (ok) {
+                setRefill("");
+                setConfirmRefill(false);
+              }
+            })
+          }
+        >
+          Add <strong>{refill} kg</strong> of {c?.feed?.name ?? "feed"} to compartment {id}?
+        </InlineConfirm>
+      )}
+    </div>
+  );
+}
+
+function ScaleReading({
+  label,
+  reading,
+}: {
+  label: string;
+  reading: WeightReading | null | undefined;
+}) {
+  const value = readingGrams(reading);
+  return (
+    <div className="rounded-xl bg-surface p-3">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="mt-1 text-lg font-bold tabular-nums">
+        {value === null ? "—" : label === "Trough" ? `${Math.round(value)} g` : kg(value, 2)}
+      </p>
+      <p className="text-xs text-muted-foreground">
+        {reading?.updatedAt
+          ? `Updated ${new Date(reading.updatedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`
+          : reading?.connected === false
+            ? "Scale not connected"
+            : "No reading yet"}
+      </p>
+    </div>
+  );
+}
 
 function FeedingPage() {
- return <main className="space-y-4"><AutoFeedingCard /><LiveCompartmentManager /><FeedingPlanner manual /></main>;
+  const { owner } = useOwner();
+  // Stock changes slowly: once a minute, and right after a change here.
+  const {
+    data: inventoryNow,
+    error: inventoryError,
+    reload,
+  } = usePiResource<Inventory>("/feeding/inventory", 60_000);
+  const [last, setLast] = useState<Inventory | null>(null);
+  useEffect(() => {
+    if (inventoryNow) setLast(inventoryNow);
+  }, [inventoryNow]);
+  const data = inventoryNow ?? last;
+  // Trough and hopper come from the shared 5 s snapshot (no extra requests).
+  const { snapshot } = usePiSnapshot();
+  const weights = (snapshot?.weight ?? null) as WeightPayload | null;
+
+  useEffect(() => {
+    window.addEventListener("poultrix:feeding-updated", reload);
+    return () => window.removeEventListener("poultrix:feeding-updated", reload);
+  }, [reload]);
+
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const post = async (path: string, payload: unknown): Promise<boolean> => {
+    setBusy(true);
+    setError("");
+    try {
+      await piFetch(`/feeding/inventory/${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      reload();
+      return true;
+    } catch (cause) {
+      setError(piErrorMessage(cause));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const [starting, setStarting] = useState<Record<number, string>>({ 1: "", 2: "" });
+  const [confirmInit, setConfirmInit] = useState(false);
+  const [feedName, setFeedName] = useState("");
+  const [feedStages, setFeedStages] = useState<string[]>([]);
+
+  const trough = readingGrams(weights?.trough);
+  const summary = [
+    `Trough ${trough === null ? "—" : `${Math.round(trough)} g`}`,
+    ...[1, 2].map((id) => {
+      const c = data?.compartments.find((x) => x.id === id);
+      return `Compartment ${id}: ${c?.estimatedGrams == null ? "—" : kg(c.estimatedGrams)}`;
+    }),
+  ].join(" · ");
+  const needsSetup = !!data?.compartments.some((c) => c.estimatedGrams === null);
+
+  return (
+    <main className="space-y-5">
+      <PageHeader title="Feeding" subtitle="Automatic feeding, feed stock and refills" />
+      <p className="num -mt-3 text-lg font-semibold tabular-nums text-foreground" aria-live="off">
+        {summary}
+      </p>
+
+      <AutoFeedingCard isOwner={owner} />
+
+      <section aria-labelledby="compartments-title" className="space-y-4">
+        <div>
+          <h2 id="compartments-title" className="text-xl font-bold">
+            Feed compartments
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Record each refill so Poultrix knows how much feed is left.
+          </p>
+        </div>
+        {(error || (inventoryError && !data)) && (
+          <p
+            role="alert"
+            className="rounded-xl border border-danger/40 bg-danger-soft p-3 text-sm text-foreground"
+          >
+            {error || `Couldn't load the feed stock: ${inventoryError}`}
+          </p>
+        )}
+        <div className="grid gap-4 md:grid-cols-2">
+          {[1, 2].map((id) => (
+            <CompartmentCard key={id} id={id} data={data} busy={busy} post={post} />
+          ))}
+        </div>
+        {needsSetup && (
+          <p className="text-sm text-muted-foreground">
+            A compartment isn't set up yet. Enter its starting stock under Advanced → Starting
+            stock.
+          </p>
+        )}
+      </section>
+
+      <details className="group rounded-xl border bg-card">
+        <summary className="flex min-h-12 cursor-pointer items-center justify-between px-5 text-sm font-semibold">
+          Advanced: hand dispense, scales and setup
+          <span className="text-muted-foreground group-open:hidden">Show</span>
+          <span className="hidden text-muted-foreground group-open:inline">Hide</span>
+        </summary>
+        <div className="space-y-5 border-t p-5">
+          <Card>
+            <CardTitle>Dispense by hand</CardTitle>
+            <FeedingPlanner isOwner={owner} assignments={data} />
+          </Card>
+
+          <Card>
+            <CardTitle>Scales</CardTitle>
+            <div className="grid grid-cols-2 gap-3">
+              <ScaleReading label="Trough" reading={weights?.trough} />
+              <ScaleReading label="Hopper" reading={weights?.hopper} />
+            </div>
+            <dl className="mt-4 space-y-1 text-sm">
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted-foreground">Hopper scale</dt>
+                <dd className="tabular-nums">
+                  {data?.combinedActualGrams == null ? "—" : kg(data.combinedActualGrams, 2)}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted-foreground">Stock from refill records</dt>
+                <dd className="tabular-nums">{kg(data?.combinedEstimatedGrams, 2)}</dd>
+              </div>
+              {data?.discrepancyGrams != null && (
+                <div className="flex justify-between gap-3">
+                  <dt className="text-muted-foreground">Difference</dt>
+                  <dd className="tabular-nums">{kg(data.discrepancyGrams, 2)}</dd>
+                </div>
+              )}
+            </dl>
+            {data?.alerts.map((a, i) => (
+              <p key={i} role="status" className="mt-2 text-sm text-warn-text">
+                {a.message}
+                {a.compartment ? ` (compartment ${a.compartment})` : ""}
+              </p>
+            ))}
+          </Card>
+
+          <Card>
+            <CardTitle>Starting stock</CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Enter the measured feed in both compartments. This replaces the current stock figures,
+              so use it only when setting up or after a full recount.
+            </p>
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              {[1, 2].map((id) => (
+                <label key={id} className="text-sm font-medium">
+                  Compartment {id} (kg)
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    className={inputClass}
+                    value={starting[id]}
+                    onChange={(e) => setStarting((p) => ({ ...p, [id]: e.target.value }))}
+                  />
+                </label>
+              ))}
+            </div>
+            {!confirmInit ? (
+              <Button
+                variant="outline"
+                size="lg"
+                className="mt-3 h-12"
+                disabled={busy || [1, 2].some((id) => !!kgProblem(starting[id] ?? "", true))}
+                onClick={() => setConfirmInit(true)}
+              >
+                Set starting stock…
+              </Button>
+            ) : (
+              <div className="mt-3">
+                <InlineConfirm
+                  yes="Replace the stock"
+                  busy={busy}
+                  onCancel={() => setConfirmInit(false)}
+                  onYes={() =>
+                    void post("initialize", {
+                      kilograms: [Number(starting[1]), Number(starting[2])],
+                    }).then((ok) => ok && setConfirmInit(false))
+                  }
+                >
+                  Set compartment 1 to <strong>{starting[1]} kg</strong> and compartment 2 to{" "}
+                  <strong>{starting[2]} kg</strong>? This replaces the current stock figures.
+                </InlineConfirm>
+              </div>
+            )}
+          </Card>
+
+          <Card>
+            <CardTitle>Add a feed type</CardTitle>
+            <label className="block text-sm font-medium">
+              Feed name
+              <input
+                className={inputClass}
+                value={feedName}
+                onChange={(e) => setFeedName(e.target.value)}
+              />
+            </label>
+            <fieldset className="mt-3">
+              <legend className="text-sm font-medium">Suitable for</legend>
+              <div className="mt-2 flex flex-wrap gap-4">
+                {["STARTER", "GROWER", "FINISHER"].map((s) => (
+                  <label key={s} className="flex min-h-10 items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      className="h-5 w-5"
+                      checked={feedStages.includes(s)}
+                      onChange={(e) =>
+                        setFeedStages((p) =>
+                          e.target.checked ? [...p, s] : p.filter((v) => v !== s),
+                        )
+                      }
+                    />
+                    {STAGE_NAME[s]}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <Button
+              variant="outline"
+              size="lg"
+              className="mt-3 h-12"
+              disabled={busy || !feedName.trim() || !feedStages.length}
+              onClick={() =>
+                void post("feed", { name: feedName.trim(), stages: feedStages }).then((ok) => {
+                  if (ok) {
+                    setFeedName("");
+                    setFeedStages([]);
+                  }
+                })
+              }
+            >
+              Save feed type
+            </Button>
+          </Card>
+        </div>
+      </details>
+    </main>
+  );
 }
