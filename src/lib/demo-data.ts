@@ -102,7 +102,7 @@ export const hardware: { group: string; items: { name: string; plain: string; st
     items: [
       { name: "8-channel relay", plain: "Power switches", status: "ok", detail: "2 of 8 on", last: "2s ago" },
       { name: "4 exhaust fans", plain: "Cooling", status: "ok", detail: "All OFF", last: "2s ago" },
-      { name: "Heater relay (2 lamps)", plain: "Warming", status: "ok", detail: "All OFF", last: "2s ago" },
+      { name: "Heating bulbs (2 × 60 W incandescent)", plain: "Warming", status: "ok", detail: "All OFF", last: "2s ago" },
       { name: "2 LED lights", plain: "Lighting", status: "ok", detail: "Both ON", last: "2s ago" },
     ],
   },
@@ -231,6 +231,6 @@ export function stageInfo(s: Stage) {
 export function envStatus(temp: number, stage: Stage) {
   const [lo, hi] = stageInfo(stage).temp;
   if (temp > hi) return { label: "Too hot", tone: "danger" as const, msg: `${(temp - hi).toFixed(1)}°C above target — Fans ON`  };
-  if (temp < lo) return { label: "Too cold", tone: "info" as const, msg: stage === "Starter" ? `${(lo - temp).toFixed(1)}°C below target — Heat lamps ON` : `${(lo - temp).toFixed(1)}°C below target — heat lamps stay on standby (Starter only)` };
+  if (temp < lo) return { label: "Too cold", tone: "info" as const, msg: stage === "Starter" ? `${(lo - temp).toFixed(1)}°C below target — heating bulbs ON` : `${(lo - temp).toFixed(1)}°C below target — heating bulbs stay on standby (Starter only)` };
   return { label: "Normal", tone: "ok" as const, msg: "Within target — no cooling needed" };
 }

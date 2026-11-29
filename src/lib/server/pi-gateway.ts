@@ -52,6 +52,9 @@ const ROUTES: readonly PiRoute[] = [
   { path: "/system/health", upstream: "/api/system/health", methods: GET },
   { path: "/sensors/check/status", upstream: "/api/sensors/check/status", methods: GET },
   { path: "/environment/standards", upstream: "/api/environment/standards", methods: GET },
+  // Stage standards (PCARRD default or custom): everyone reads, the owner saves.
+  { path: "/standards", upstream: "/api/standards", methods: GET },
+  { path: "/standards/save", upstream: "/api/standards", methods: POST, owner: true, maxBodyBytes: 8_192 },
   // Controls
   { path: "/feeding/config", upstream: "/api/feeding/config", methods: BOTH },
   { path: "/feeding/sessions", upstream: "/api/feeding/sessions", methods: GET },

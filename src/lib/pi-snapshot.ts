@@ -21,6 +21,8 @@ export type PiSnapshot = {
   weight: WeightPayload | null;
   health: Record<string, unknown> | null;
   feedingStatus: Record<string, unknown> | null;
+  /** Active stage standards (badge); null if the Pi couldn't read them. */
+  standards?: { source: "pcarrd" | "custom"; chosen: boolean } | null;
   errors: Record<string, string>;
   generatedAt?: string;
 };

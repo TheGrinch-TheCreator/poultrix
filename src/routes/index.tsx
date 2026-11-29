@@ -5,6 +5,8 @@ import { Card, CardTitle, Pill } from "@/components/poultrix/ui";
 import { agreeingDetection, sameStage, useAI, useHardware, display, stageName } from "@/lib/live-hardware";
 import { usePiEndpoint } from "@/lib/live-endpoints";
 import { formatWeight, formatGrams, readingStatus, formatReadingTime, type WeightPayload } from "@/lib/live-weights";
+import { StandardsBadge } from "@/components/poultrix/StandardsBadge";
+import { HEATING_LABEL } from "@/lib/device-labels";
 
 export const Route = createFileRoute("/")({
   head: () => ({ meta: [{ title: "Dashboard — POULTRIX" }, { name: "description", content: "Live Poultrix hardware monitoring" }] }),
@@ -61,6 +63,7 @@ function Dashboard() {
 
   return (
     <div className="space-y-5">
+      <div className="flex justify-end"><StandardsBadge /></div>
       <div className="grid gap-5 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardTitle icon={<ScanEye className="h-4 w-4" />} right={<Link to="/ai-stage" className="text-xs font-semibold text-primary">AI details →</Link>}>Confirmed growth stage</CardTitle>
@@ -131,7 +134,7 @@ function Dashboard() {
           <CardTitle icon={<Cpu className="h-4 w-4" />} right={<Link to="/environment" className="text-xs font-semibold text-primary">Environment →</Link>}>Devices</CardTitle>
           <div className="grid grid-cols-3 gap-2">
             <Device on={connected && (hw?.fansOn ?? 0) > 0} icon={<Fan className="h-5 w-5" />} label="Fans" value={connected ? `${hw?.fansOn ?? 0}/4 ON` : "—"} />
-            <Device on={connected && (hw?.heatersOn ?? 0) > 0} icon={<Flame className="h-5 w-5" />} label="Heat" value={connected ? `${(hw?.heatersOn ?? 0) > 0 ? 1 : 0}/1 relay ON` : "—"} />
+            <Device on={connected && (hw?.heatersOn ?? 0) > 0} icon={<Flame className="h-5 w-5" />} label={HEATING_LABEL} value={connected ? `${(hw?.heatersOn ?? 0) > 0 ? 1 : 0}/1 relay ON` : "—"} />
             <Device on={connected && !!hw?.led} icon={<Lightbulb className="h-5 w-5" />} label="Light" value={connected ? hw?.led ? "ON" : "OFF" : "—"} />
           </div>
           <div className="mt-4 flex items-center gap-2 text-sm text-muted-foreground"><Camera className={`h-4 w-4 ${hw?.camera?.connected ? "text-ok" : ""}`} /> Camera: <span className={hw?.camera?.connected ? "font-semibold text-ok" : ""}>{hw?.camera?.connected ? "Connected" : "Unavailable"}</span></div>

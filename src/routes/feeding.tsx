@@ -63,6 +63,7 @@ import { farm, feed, feedHistory, feedingEvents, stageInfo } from "@/lib/demo-da
 import { Card, CardTitle, DemoTag, Meter, PageHeader, Pill, StageBadge } from "@/components/poultrix/ui";
 import { DeclarationForm, FeedHoldAlert, FeedSchedulePanel, FeedStockPanel, LeftoverNotice, MaeCard } from "@/components/poultrix/v3";
 import { FeedBars } from "@/components/poultrix/charts";
+import { StandardsBadge } from "@/components/poultrix/StandardsBadge";
 
 export const Route = createFileRoute("/feeding")({
   head: () => ({
@@ -79,5 +80,5 @@ export const Route = createFileRoute("/feeding")({
 const STEPS = ["Growth stage", "Feed type", "Target amount", "Gates open", "Weighing", "Target reached", "Complete"];
 
 function FeedingPage() {
- return <main className="space-y-4"><AutoFeedingCard /><LiveCompartmentManager /><FeedingPlanner manual /></main>;
+ return <main className="space-y-4"><div className="flex justify-end"><StandardsBadge /></div><AutoFeedingCard /><LiveCompartmentManager /><FeedingPlanner manual /></main>;
 }

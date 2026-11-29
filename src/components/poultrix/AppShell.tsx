@@ -10,6 +10,7 @@ import { useLiveAlerts } from "@/lib/live-alerts";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useProfile } from "@/hooks/use-profile";
 import { useHardware, type Hardware } from "@/lib/live-hardware";
+import { StandardsOnboarding } from "@/components/poultrix/StandardsOnboarding";
 
 type SystemLink = { label: string; title: string; dot: string };
 
@@ -155,6 +156,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         )}
         <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8">{children}</main>
+        <StandardsOnboarding />
       </div>
 
       <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t bg-card lg:hidden">

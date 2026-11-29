@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { STAGES } from "@/lib/demo-data";
 import { useHardware, stageName } from "@/lib/live-hardware";
 import { PageHeader, StageBadge, stageBar } from "@/components/poultrix/ui";
+import { StandardsBadge } from "@/components/poultrix/StandardsBadge";
 
 export const Route = createFileRoute("/cycle")({
   head: () => ({
@@ -43,7 +44,7 @@ function CyclePage() {
 
   return (
     <>
-      <PageHeader title="Growth Cycle" subtitle="The AI decides the stage from the camera. Days are only a rough guide." />
+      <PageHeader title="Growth Cycle" subtitle="The AI decides the stage from the camera. Days are only a rough guide." right={<StandardsBadge />} />
       <div className="card-surface mb-5 p-5">
         <div className="relative flex h-10 overflow-hidden rounded-full">
           {STAGES.map((s) => (

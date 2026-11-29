@@ -4,6 +4,7 @@ import { useAI, useHardware } from "@/lib/live-hardware";
 import { usePiEndpoint } from "@/lib/live-endpoints";
 import { grams, formatWeight, formatGrams, type WeightPayload } from "@/lib/live-weights";
 import { Card, CardTitle, PageHeader, Pill } from "@/components/poultrix/ui";
+import { HEATING_LABEL, HEATING_LIGHT_REASON } from "@/lib/device-labels";
 
 export const Route = createFileRoute("/hardware")({
   head: () => ({ meta: [{ title: "System Status — POULTRIX" }, { name: "description", content: "Live component activity and monitored system issues." }] }),
@@ -85,7 +86,7 @@ function HardwarePage() {
     ] },
     { title: "Environmental controls", components: [
       ...Array.from({ length: 4 }, (_, i): Component => ({ name: `Cooling fan ${i + 1}`, detail: "Arduino-reported relay command; not physical feedback", condition: actuator(fans?.[i]) })),
-      { name: "Heater relay (2 lamps, D28 / IN7)", detail: "Arduino-reported relay command; not physical feedback", condition: actuator(heaters?.[0] ?? (online && typeof hw?.heatersOn === "number" ? hw.heatersOn > 0 : undefined)) },
+      { name: `${HEATING_LABEL}, D28 / IN7`, detail: `Arduino-reported relay command; not physical feedback. While on, the lighting stays off. ${HEATING_LIGHT_REASON}`, condition: actuator(heaters?.[0] ?? (online && typeof hw?.heatersOn === "number" ? hw.heatersOn > 0 : undefined)) },
       { name: "Lighting tube", detail: "Arduino-reported relay command; not physical feedback", condition: actuator(online ? hw?.led : undefined) },
     ] },
     { title: "Feeding hardware", components: [

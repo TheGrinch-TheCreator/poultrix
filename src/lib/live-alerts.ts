@@ -82,7 +82,7 @@ function deriveAlerts(s: Snapshot | null): LiveAlert[] {
     else if (Number.isFinite(Number(hw.temperature))) {
       const low = Number(hw.temperatureTarget?.min), high = Number(hw.temperatureTarget?.max), value = Number(hw.temperature);
       if (Number.isFinite(high) && value > high) add(out,"temperature-high","critical","Temperature above target",`${value.toFixed(1)} °C exceeds the configured ${high.toFixed(1)} °C maximum.`,"Check cooling fans, ventilation, and the temperature sensor.");
-      if (Number.isFinite(low) && value < low) add(out,"temperature-low","warning","Temperature below target",`${value.toFixed(1)} °C is below the configured ${low.toFixed(1)} °C minimum.`,"Check the heater and temperature sensor.");
+      if (Number.isFinite(low) && value < low) add(out,"temperature-low","warning","Temperature below target",`${value.toFixed(1)} °C is below the configured ${low.toFixed(1)} °C minimum.`,"Check the heating bulbs and temperature sensor.");
     }
     if (hw.lightRaw == null) add(out,"ldr-no-reading","warning","LDR reading unavailable","The Arduino is connected, but no light sensor reading is reported.","Check the LDR wiring and Arduino output.");
   }

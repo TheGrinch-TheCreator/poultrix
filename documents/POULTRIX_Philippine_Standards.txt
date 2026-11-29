@@ -83,7 +83,7 @@ From the document:
 > *"The primary concern for broiler housing design in the Philippines is to provide optimum ventilation and the lowest in-house temperature possible."*
 
 **Implication for POULTRIX:**
-- Heat lamps are primarily needed during **Starter stage only (Day 1–10)** and early Grower (Day 11–14)
+- Heating bulbs are primarily needed during **Starter stage only (Day 1–10)** and early Grower (Day 11–14)
 - From Day 25 onward (Finisher stage), the system's **primary environmental task is COOLING via fans**
 - The 42-day Philippine cycle means the Finisher stage lasts 18 days — the longest stage — during which heat stress management is the dominant concern
 
@@ -105,7 +105,7 @@ From the document:
 
 | POULTRIX Stage | PCARRD Name | Age Range | Lighting Requirement | Light Source | Notes |
 |---|---|---|---|---|---|
-| **Starter** | Prestarter / Chick Booster | Day 1–10 | Continuous (day + night) | 5–10W bulb or LED | Natural light during day; artificial light all night. POULTRIX uses ceramic heat lamp (not incandescent), so LED lights serve as the light source per document guidance |
+| **Starter** | Prestarter / Chick Booster | Day 1–10 | Continuous (day + night) | 5–10W bulb or LED | Natural light during day; artificial light all night. POULTRIX heats with two 60 W incandescent heating bulbs, which also provide light; the separate LED stays off while they are on |
 | **Grower** | Broiler Starter | Day 11–24 | Artificial light at night | LED light bulb | Natural daylight (~12 hrs in PH); artificial light at night so birds can eat and drink |
 | **Finisher** | Broiler Finisher | Day 25–42 | Artificial light at night | LED light bulb | Continuous night lighting encourages feed intake and maximizes weight gain before harvest at Day 36–42 |
 
@@ -146,7 +146,7 @@ For POULTRIX's LED light bulbs (2 units, 220V AC, daylight color), this specific
 |---|---|---|---|
 | **PCARRD Name** | Prestarter / Chick Booster | Broiler Starter | Broiler Finisher |
 | **Temperature Target** | 32.2–35.0°C (Day 1–7) → 29.4–32.2°C (Day 8–10) | 29.4–32.2°C (Day 11–14) → 26.7–29.4°C (Day 15–21) → Heat when needed (Day 22–24) | Heat only when necessary — cooling is primary concern |
-| **Heat Lamp (CH7–CH8)** | ON — primary heat source | ON only if temp drops below target | Standby — ON only if temp drops unusually |
+| **Heating bulbs (2 × 60 W incandescent, one relay: CH7)** | ON — primary heat source | ON only if temp drops below target | Standby — ON only if temp drops unusually |
 | **Exhaust Fan (CH1–CH4)** | OFF unless overheating | ON if temp exceeds upper limit | PRIMARY CONTROL — ON when temp too high |
 | **LED Lights (CH5–CH6)** | ON 24 hours (day and night) | ON during dark hours (~6PM–6AM) | ON during dark hours; maximize in Day 36–42 |
 | **Temperature Reduction** | −3°C per week | Continues −3°C/week; heat supplemental by Day 22 | No heating needed — fans dominate |

@@ -23,7 +23,7 @@ Why: today the AI runs every 5 minutes for the whole batch and can move the stag
 ## Facts (verified 2026-11-08)
 - **Batch date:** `feeding_config.json` holds `batchStartDate` (ISO date) and `birdCount`. It's saved through `POST /api/feeding/config` from `FeedingPlanner` (shown on the Flock page, `flock.tsx:111`). It must not be in the future. `_feed_plan()` already computes `batchAgeDays` = Manila today − start + 1.
 - **AI worker:** `ai_worker()` (`app.py:1597`) runs `run_ai_cycle()` every `AI_INTERVAL_SECONDS` = 300, unless maintenance has a stage override.
-  - One cycle samples 30 frames over 30 s and takes the majority vote. It counts as confident at ≥ 60 % confidence with enough valid frames.
+  - One cycle samples 30 frames over 30 s and takes the majority vote. It counts as confident when at least 10 frames were classified, the winning stage has at least 60 % of the votes, and the mean confidence of its frames is at least 60 % (a tie is rejected). 3 consecutive confident checks are needed to confirm a stage.
 - **Transition rule today:** `evaluate_stage_transition()` accepts **any pair** of stages after 3 consecutive confident cycles (`AI_TRANSITION_CONFIRMATIONS_REQUIRED`), then calls `apply_confirmed_stage_to_arduino()`.
   - The apply step sends `STAGE:<X>` only if the controller is ready, maintenance is off and no feed is dispensing. It then waits for the Arduino to report the new stage.
 - **Analyze now:** `POST /api/ai/classify` (main app, AI Stage page) runs the same cycle, so a manual press also counts toward a transition today.

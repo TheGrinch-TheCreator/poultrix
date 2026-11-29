@@ -79,7 +79,7 @@ export function SystemPowerCard() {
     const prompt =
       action === "reboot"
         ? "Restart the system now?\n\nThe site goes offline for about 2 minutes. Feeding is stopped first, and climate control pauses briefly while the Arduino restarts."
-        : "Power off and STAY OFF?\n\nNothing can turn it back on remotely. Someone must press the Raspberry Pi's power button or unplug and replug it.\n\nThe Arduino is powered by the Pi: the heater, fans and LCD go OFF until then. Chicks may get cold or hot.";
+        : "Power off and STAY OFF?\n\nNothing can turn it back on remotely. Someone must press the Raspberry Pi's power button or unplug and replug it.\n\nThe Arduino is powered by the Pi: the heating bulbs, fans and LCD go OFF until then. Chicks may get cold or hot.";
     if (!window.confirm(prompt)) return;
     setBusy(true);
     setMessage(null);
@@ -152,7 +152,7 @@ export function SystemPowerCard() {
         </p>
       )}
       <p className="mt-3 text-xs text-muted-foreground">
-        The Arduino is powered by the Raspberry Pi, so the heater, fans and LCD go off while the Pi
+        The Arduino is powered by the Raspberry Pi, so the heating bulbs, fans and LCD go off while the Pi
         is off. After a power-off, someone at the farm must turn it back on (Pi power button, or
         unplug and replug).
       </p>

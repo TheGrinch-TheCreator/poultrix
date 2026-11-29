@@ -41,7 +41,7 @@ The browser **never** talks to the Pi directly.
   - heater on below the stage minimum, off at minimum + 0.3 °C;
   - fan k on above maximum + (k−1) °C, off 0.3 °C below that;
   - at least 30 s between automatic changes of a relay (fault switch-offs are immediate).
-- **LED (current firmware):** on below 50 lux; once on, it stays on until the light is above 250 lux for 5 minutes in a row. The LDR sees the LED's own light (about 70–86 lux). The LED stays off while the heater lamps are on.
+- **LED (current firmware):** on below 100 lux; once on, it stays on until the light is above 250 lux for 4 s (two 2 s readings in a row). The LDR sees the LED's own light (about 70–86 lux). The LED stays off while the heating bulbs (2 × 60 W incandescent) are on: the heating bulbs also provide light. The lux conversion (5.91 × raw − 49.62) was fitted for 0–50 lux only, so higher readings are estimates.
 - **Maintenance behavior:**
   - entering maintenance (`BYPASS:ON`) changes **no** output;
   - automatic control continues for every output not switched by hand;
@@ -151,7 +151,7 @@ The browser **never** talks to the Pi directly.
 - **No trace of maintenance in the main app:** no simulated readings and no "manual" or "maintenance" labels. Maintenance data is returned only to requests with a valid maintenance token. The maintenance site shows the real detection.
 
 ### 3.3 Feeding (SPEC-auto-feeding, "rough-check mode")
-- **Session target:** fixed per stage (`FEED_FIXED_DAILY_GRAMS`, `FEED_SESSIONS`). For 7 Grower birds that is 157.5 g per session.
+- **Session target:** birds × daily feed per bird ÷ sessions per day, from the active standards (`raspberry-pi/standards.py`): PCARRD (Broiler Production Committee, 2006) by default, or the owner's custom set. PCARRD: Starter 24.60 g (6 sessions), Grower 67.10 g (4), Finisher 115.00 g on days 25–30 and 136.25 g from day 31 (4). For 7 Grower birds that is 117.4 g per session.
 - **Gate model:** grams = offset + rate × seconds.
   - Compartment 2: **52.2 g + 124.1 g/s** (measured 2026-11-08).
   - Compartment 1: **unmeasured** (101.39 g/s, offset 0).

@@ -15,7 +15,7 @@ Unattended scheduled feeding for the **confirmed stage** (owner requirement 2):
 4. I can see today's sessions on the Feeding page: done, skipped (why), next time, grams.
 
 ## Facts (verified 2026-11-08)
-- **Session target:** `_feed_plan()` computes `birdCount × FEED_FIXED_DAILY_GRAMS[stage] / FEED_SESSIONS[stage]` with the constants:
+- **Session target (superseded 2026-11-29, see Decision 7):** `_feed_plan()` computes `birdCount × FEED_FIXED_DAILY_GRAMS[stage] / FEED_SESSIONS[stage]` with the constants:
 
   | Stage | g/bird/day | Sessions/day | Default times |
   |---|---|---|---|
@@ -148,6 +148,6 @@ python -m py_compile raspberry-pi/app.py raspberry-pi/feeding_schedule.py
 4. Session times: the defaults (Starter 06/09/12/15/18/21; Grower and Finisher 06/10/14/18).
 5. Pi offline at session time: run it if back within 15 min, otherwise missed.
 6. (Not answered) Toggle: owner account only, changeable later.
-7. Feed amounts: keep 35 / 90 / 135 g/bird/day.
+7. Feed amounts: keep 35 / 90 / 135 g/bird/day. **Superseded 2026-11-29:** the amounts, sessions and times now come from the active standards (`raspberry-pi/standards.py`, PCARRD (Broiler Production Committee, 2006) by default: 24.60 / 67.10 / 115.00 (days 25–30) / 136.25 (day 31 on) g/bird/day; or the owner's custom set).
 8. **Maintenance never blocks feeding** (owner, during F-B). Scheduled and manual feeds run while the maintenance site is open. Only a running maintenance gate/hole test blocks them (same servos). Leaving maintenance never cuts a feed that is running. Firmware and Pi changed accordingly.
 9. **Gate model** for compartment 2 (measured in F-B): 52.2 g per opening + 124.1 g/s.

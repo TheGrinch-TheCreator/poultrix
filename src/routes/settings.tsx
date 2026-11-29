@@ -5,6 +5,7 @@ import { Switch } from "@/components/ui/switch";
 import { farm } from "@/lib/demo-data";
 import { Card, CardTitle, PageHeader } from "@/components/poultrix/ui";
 import { SystemPowerCard } from "@/components/poultrix/SystemPowerCard";
+import { StandardsCard } from "@/components/poultrix/StandardsCard";
 
 const FARM_NAME_KEY = "poultrix.farmName";
 const FARM_LOCATION_KEY = "poultrix.farmLocation";
@@ -112,11 +113,7 @@ function SettingsPage() {
             <label key={n} className="flex items-center justify-between border-b py-3 text-sm last:border-0"><span>{n}</span><Switch defaultChecked /></label>
           ))}
         </Card>
-        <Card className="lg:col-span-2">
-          <CardTitle>Automatic control</CardTitle>
-          <p className="text-sm text-muted-foreground">Stage targets for feed, temperature and lighting are set by POULTRIX from the growth cycle. Changing them from the web is TBD / requires implementation decision.</p>
-          <p className="mt-2 text-sm font-medium">Defaults use Philippine climate standards: Starter 32–34°C (first week), Grower 26–28°C, Finisher 24–26°C.</p>
-        </Card>
+        <StandardsCard />
         <SystemPowerCard />
       </div>
     </>

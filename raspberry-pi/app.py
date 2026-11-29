@@ -18,6 +18,7 @@ import stage_schedule
 import feeding_schedule
 import ai_votes
 import trough_sim
+import standards
 
 
 # ============================================================
@@ -934,6 +935,10 @@ def arduino_heartbeat_worker():
             connected = state.get("connected") is True
         if connected:
             send_command("SYS:PING")
+            try:
+                standards_sync_tick()
+            except Exception as error:  # never stop the heartbeat
+                print(f"[STANDARDS] sync check failed: {error}", flush=True)
 
 
 def telemetry_fresh_locked():
@@ -964,10 +969,18 @@ def controller_ready_locked():
 
 @app.route("/api/environment/standards", methods=["GET"])
 def environment_standards():
-    return jsonify({"lightingThresholdLux": 50.0, "heaterOverridesLed": True,
-      "stages": {"Starter": {"referenceDays":"1–10", "temperatureMin":32.2, "temperatureMax":35.0, "provisional":False},
-                 "Grower": {"referenceDays":"11–24", "temperatureMin":26.7, "temperatureMax":29.4, "provisional":False},
-                 "Finisher": {"referenceDays":"25–42", "temperatureMin":24.0, "temperatureMax":26.0, "provisional":True}}})
+    # Lighting is decided by the firmware (LIGHT_ON_BELOW_LUX, LIGHT_DAYLIGHT_LUX,
+    # LIGHT_DAYLIGHT_CONFIRM_MS); these values only describe it.
+    source, values = active_standards()
+    names = {"STARTER": "Starter", "GROWER": "Grower", "FINISHER": "Finisher"}
+    return jsonify({"lightingOnBelowLux": 100.0, "lightingOffAboveLux": 250.0, "lightingOffAfterSeconds": 4,
+      "lightingRule": "On below 100 lux · Off above 250 lux for 4 s",
+      "heaterOverridesLed": True, "standardsSource": source, "sourceLabel": standards.SOURCE_LABEL,
+      "stages": {names[s]: {"referenceDays": f"{standards.STAGE_DAYS[s]['fromDay']}–{standards.STAGE_DAYS[s]['toDay']}",
+                            "temperatureMin": values[s]["temperatureMin"], "temperatureMax": values[s]["temperatureMax"],
+                            # Finisher range: researcher-set; PCARRD advises heat only when necessary after Day 21.
+                            "provisional": s == "FINISHER" and source == "pcarrd"}
+                 for s in standards.STAGES}})
 
 @app.route("/api/recovery/status", methods=["GET"])
 def get_recovery_status():
@@ -2450,8 +2463,8 @@ def schedule_test_start():
         if not 1<=countdown<=3600: raise ValueError("Countdown must be 1–3600 seconds")
         with bypass_lock: override=bypass_overrides.get("stage")
         with state_lock: real_stage=str(state.get("stage") or "").upper()
-        stage=override if override in FEED_SESSIONS else real_stage
-        if stage not in FEED_SESSIONS: raise ValueError("Choose a valid stage")
+        stage=override if override in standards.STAGES else real_stage
+        if stage not in standards.STAGES: raise ValueError("Choose a valid stage")
         plan=_feed_plan(_read_feed_config(),stage)
         if slot not in plan["times"]: raise ValueError("Choose a schedule slot for the selected stage")
         target=plan["targetGrams"]
@@ -3802,6 +3815,14 @@ def get_snapshot():
         except Exception as exc:  # one failing part must not hide the rest
             body[key] = None
             errors[key] = type(exc).__name__
+    try:
+        source, _ = active_standards()
+        with standards_lock:
+            chosen = bool(standards.load(STANDARDS_PATH).get("source"))
+        body["standards"] = {"source": source, "chosen": chosen}
+    except Exception as exc:
+        body["standards"] = None
+        errors["standards"] = type(exc).__name__
     body["errors"] = errors
     body["generatedAt"] = utc_timestamp()
     return jsonify(body)
@@ -3859,9 +3880,22 @@ from pathlib import Path as _Path
 from zoneinfo import ZoneInfo as _ZoneInfo
 from datetime import datetime as _datetime
 FEED_CONFIG_PATH = _Path(__file__).with_name("feeding_config.json")
-# Fixed stage-based daily allowance (g/bird/day), configurable prototype estimates.
-FEED_FIXED_DAILY_GRAMS = {"STARTER": 35.0, "GROWER": 90.0, "FINISHER": 135.0}
-FEED_SESSIONS = {"STARTER": 6, "GROWER": 4, "FINISHER": 4}
+# Feed per bird, feeding times and temperature ranges come from the active
+# standards (standards.py): PCARRD (Broiler Production Committee, 2006) by
+# default, or the farmer's custom set. Saved in standards.json, every change
+# logged in standards_log.json.
+STANDARDS_PATH = _Path(__file__).with_name("standards.json")
+STANDARDS_LOG_PATH = _Path(__file__).with_name("standards_log.json")
+standards_lock = threading.Lock()
+
+
+def active_standards():
+    """(source, values) in use now. Read fresh each time, so a change applies
+    from the next feeding session."""
+    with standards_lock:
+        return standards.active_values(standards.load(STANDARDS_PATH))
+
+
 # Gate model, all five gates open: grams = FEED_OFFSETS + FEED_RATES * seconds.
 # Compartment 2 measured 2026-11-08 (Checkpoint F-B), hopper drop vs gate time:
 # 1.002 s -> 177 g, 1.529 s -> 250 g, 1.534 s -> 233 g, 1.902 s -> 289 g
@@ -3892,16 +3926,14 @@ def _feed_plan(config, stage):
         age = (datetime.now(ZoneInfo("Asia/Manila")).date() - date.fromisoformat(start)).days + 1 if start else None
     except (TypeError, ValueError):
         age = None
-    sessions = FEED_SESSIONS.get(stage)
-    birds = config.get("birdCount")
-    per_bird = FEED_FIXED_DAILY_GRAMS.get(stage)
-    times = config.get("times") or ([f"{h:02d}:00" for h in (6,9,12,15,18,21)] if sessions == 6 else ["06:00","10:00","14:00","18:00"] if sessions == 4 else [])
-    return {"batchAgeDays":age,"ageBracket":"Fixed stage allowance" if per_bird is not None else None,
-            "feedPerBirdDailyGrams":per_bird,"feedPerBirdDailyRangeGrams":None,
-            "feedPerBirdSessionGrams":round(per_bird/sessions,2) if per_bird and sessions else None,
-            "dailyFlockGrams":round(birds*per_bird,1) if birds and per_bird else None,
-            "targetGrams":round(birds*per_bird/sessions,1) if birds and per_bird and sessions else None,
-            "sessionsPerDay":sessions,"times":times}
+    # Active standards: feed per bird by stage and flock day (Finisher switches
+    # at day 31), feeding times per stage. Read at every call, so each session
+    # uses the standards saved at its start.
+    source, values = active_standards()
+    plan = standards.feed_plan(values, stage, age, config.get("birdCount"))
+    return {"batchAgeDays": age,
+            "ageBracket": ("PCARRD standard" if source == "pcarrd" else "Custom standard") if plan["feedPerBirdDailyGrams"] is not None else None,
+            "feedPerBirdDailyRangeGrams": None, "standardsSource": source, **plan}
 
 feed_config_lock = threading.Lock()
 
@@ -4026,6 +4058,78 @@ def feeding_config_api():
                     "automaticEnabled": bool(config.get("automaticEnabled")) and FEED_AUTOMATION_COMMISSIONED,
                     "automationStatus": "COMMISSIONED" if FEED_AUTOMATION_COMMISSIONED else "LOCKED_PENDING_TIMED_FEED_VERIFICATION",
                     "serverTime": _datetime.now(_ZoneInfo("Asia/Manila")).isoformat()})
+
+# ============================================================
+# STAGE STANDARDS (PCARRD default or custom; standards.py)
+# ============================================================
+# The Arduino keeps its own PCARRD ranges as a fallback and saves the ranges
+# the Pi sends (TARGETS:<stage>,<min>,<max>) in EEPROM, so temperature control
+# keeps the active set while the Pi is offline. The Pi resends when the
+# Arduino reports a different range for the current stage (after a flash,
+# a new controller, or a custom set saved while it was offline).
+STANDARDS_RESEND_SECONDS = 300
+standards_sync = {"lastSentMono": None, "lastSentAt": None}
+
+
+def send_temperature_targets(reason):
+    _, values = active_standards()
+    sent = True
+    for stage, (low, high) in standards.temperature_targets(values).items():
+        sent = send_command(standards.targets_command(stage, low, high)) and sent
+    standards_sync["lastSentMono"] = time.monotonic()
+    standards_sync["lastSentAt"] = utc_timestamp()
+    print(f"[STANDARDS] temperature ranges sent to the Arduino ({reason}): {'ok' if sent else 'not connected'}", flush=True)
+    return sent
+
+
+def standards_sync_tick():
+    """Called by the heartbeat worker. Resend the ranges when the Arduino's
+    range for the current stage differs from the active standards."""
+    with state_lock:
+        connected = state.get("connected") is True
+        stage = str(state.get("stage") or "").strip().upper()
+        target = dict(state.get("temperatureTarget") or {})
+    if not connected or stage not in standards.STAGES or not isinstance(target.get("min"), (int, float)):
+        return
+    _, values = active_standards()
+    low, high = values[stage]["temperatureMin"], values[stage]["temperatureMax"]
+    if abs(target["min"] - low) < 0.05 and abs(target.get("max", 0) - high) < 0.05:
+        return
+    last = standards_sync["lastSentMono"]
+    if last is not None and time.monotonic() - last < STANDARDS_RESEND_SECONDS:
+        return
+    send_temperature_targets("Arduino range differs")
+
+
+def _standards_view():
+    with standards_lock:
+        saved = standards.load(STANDARDS_PATH)
+    with state_lock:
+        arduino_target = state.get("temperatureTarget")
+        stage = str(state.get("stage") or "").strip().upper() or None
+    return {**standards.describe(saved), "isOwner": request_user().lower() in _owner_emails(),
+            "confirmedStage": stage, "arduinoTemperatureTarget": arduino_target,
+            "temperatureSentAt": standards_sync["lastSentAt"]}
+
+
+@app.route("/api/standards", methods=["GET", "POST"])
+def standards_api():
+    """GET: the active standards, the PCARRD defaults and the saved choice.
+    POST (owner only): {source: "pcarrd"} or {source: "custom", custom: {...}}."""
+    if request.method == "POST":
+        if request_user().lower() not in _owner_emails():
+            return jsonify(error="Only the farm owner can do this", code="OWNER_ONLY"), 403
+        body = request.get_json(silent=True) or {}
+        with standards_lock:
+            saved, errors = standards.save(STANDARDS_PATH, STANDARDS_LOG_PATH, body.get("source"),
+                                           body.get("custom"), request_user(), utc_timestamp())
+        if errors:
+            return jsonify(success=False, error="Check the highlighted values", fields=errors), 400
+        print(f"[AUDIT] standards set to {saved['source']} by {request_user()}", flush=True)
+        send_temperature_targets("standards saved")
+        return jsonify(success=True, **_standards_view())
+    return jsonify(_standards_view())
+
 
 @app.route("/api/feeding/manual/preview", methods=["POST"])
 def manual_feed_preview():

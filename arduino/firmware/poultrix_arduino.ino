@@ -122,6 +122,50 @@ void saveCurrentStage() {
   EEPROM.update(STAGE_EEPROM_SIGNATURE_ADDR, STAGE_EEPROM_SIGNATURE);
 }
 
+// ------------------------------------------------------------
+// Temperature range per stage. Default: PCARRD (Broiler Production
+// Committee, 2006). Starter 32.2-35.0 C, Grower 26.7-29.4 C. Finisher
+// 24.0-26.0 C is researcher-set; PCARRD advises heat only when necessary
+// after Day 21. The Pi sends the active standards (PCARRD or the farmer's
+// custom set) with TARGETS:<STAGE>,<min>,<max>; they are saved in EEPROM so
+// control keeps them while the Pi is offline. Must match
+// raspberry-pi/standards.py (PCARRD and the 10-45 C limits).
+// ------------------------------------------------------------
+const float PCARRD_TEMP_MIN[3] = {32.2f, 26.7f, 24.0f};
+const float PCARRD_TEMP_MAX[3] = {35.0f, 29.4f, 26.0f};
+const float TARGET_LIMIT_MIN_C = 10.0f;
+const float TARGET_LIMIT_MAX_C = 45.0f;
+const int TARGETS_EEPROM_SIGNATURE_ADDR = 2;
+const int TARGETS_EEPROM_VALUE_ADDR = 4;  // 6 floats (24 bytes): min/max per stage
+const uint8_t TARGETS_EEPROM_SIGNATURE = 0xC4;
+float stageTempMin[3] = {32.2f, 26.7f, 24.0f};
+float stageTempMax[3] = {35.0f, 29.4f, 26.0f};
+
+bool validTargetRange(float low, float high) {
+  return !isnan(low) && !isnan(high) && low >= TARGET_LIMIT_MIN_C &&
+         high <= TARGET_LIMIT_MAX_C && low < high;
+}
+
+void loadSavedTargets() {
+  for (uint8_t i = 0; i < 3; i++) { stageTempMin[i] = PCARRD_TEMP_MIN[i]; stageTempMax[i] = PCARRD_TEMP_MAX[i]; }
+  if (EEPROM.read(TARGETS_EEPROM_SIGNATURE_ADDR) != TARGETS_EEPROM_SIGNATURE) return;
+  for (uint8_t i = 0; i < 3; i++) {
+    float low, high;
+    EEPROM.get(TARGETS_EEPROM_VALUE_ADDR + i * 8, low);
+    EEPROM.get(TARGETS_EEPROM_VALUE_ADDR + i * 8 + 4, high);
+    if (validTargetRange(low, high)) { stageTempMin[i] = low; stageTempMax[i] = high; }
+  }
+}
+
+void saveTargets() {
+  // EEPROM.put only writes bytes that changed.
+  for (uint8_t i = 0; i < 3; i++) {
+    EEPROM.put(TARGETS_EEPROM_VALUE_ADDR + i * 8, stageTempMin[i]);
+    EEPROM.put(TARGETS_EEPROM_VALUE_ADDR + i * 8 + 4, stageTempMax[i]);
+  }
+  EEPROM.update(TARGETS_EEPROM_SIGNATURE_ADDR, TARGETS_EEPROM_SIGNATURE);
+}
+
 
 
 // ============================================================
@@ -679,6 +723,7 @@ void setup() {
 
 
   loadSavedStage();
+  loadSavedTargets();
   updateStageTargets();
 
   delay(1000);
@@ -789,7 +834,10 @@ float convertRawToLux(int rawValue) {
 
       NOTE:
       This is estimated lux for the current prototype
-      and current LDR installation.
+      and current LDR installation. The fit used phone readings
+      from 0 to 50 lux only, so values above 50 lux (including the
+      100 lux and 250 lux lighting thresholds) are extrapolated
+      estimates.
   */
 
 
@@ -879,61 +927,38 @@ void updateStageTargets() {
 
 
     // --------------------------------------------------------
-    // STARTER
-    // Day 1-10
-    //
-    // Temperature: 28-34 C
-    // Lighting:    20-40 lux
+    // Stage days, PCARRD (Broiler Production Committee, 2006):
+    // Starter 1-10, Grower 11-24, Finisher 25-42.
+    // Temperature: stageTempMin/Max (PCARRD default or the Pi's
+    // active standards, see TARGETS: above).
+    // luxMin/luxMax are reported only (LUX_TARGET); lighting is
+    // controlled by the 100 / 250 lux rule in controlLiveLighting().
     // --------------------------------------------------------
 
     case STARTER:
-
-      tempMin = 32.2;
-      tempMax = 35.0;
 
       luxMin = 20.0;
       luxMax = 40.0;
 
       break;
 
-
-    // --------------------------------------------------------
-    // GROWER
-    // Day 11-21
-    //
-    // Temperature: 26-28 C
-    // Lighting:    10-20 lux
-    // --------------------------------------------------------
-
     case GROWER:
-
-      tempMin = 26.7;
-      tempMax = 29.4;
 
       luxMin = 10.0;
       luxMax = 20.0;
 
       break;
 
-
-    // --------------------------------------------------------
-    // FINISHER
-    // Day 22-35
-    //
-    // Temperature: 24-26 C
-    // Lighting:    5-10 lux
-    // --------------------------------------------------------
-
     case FINISHER:
-
-      tempMin = 24.0;
-      tempMax = 26.0;
 
       luxMin = 5.0;
       luxMax = 10.0;
 
       break;
   }
+
+  tempMin = stageTempMin[static_cast<uint8_t>(currentStage)];
+  tempMax = stageTempMax[static_cast<uint8_t>(currentStage)];
 }
 
 
@@ -1394,6 +1419,48 @@ void handleSerialCommands() {
 
     reportStatus();
 
+    return;
+  }
+
+
+  // ==========================================================
+  // TEMPERATURE RANGE FOR ONE STAGE (active standards from the Pi)
+  // TARGETS:<STARTER|GROWER|FINISHER>,<min>,<max>
+  // ==========================================================
+
+  if (command.startsWith("TARGETS:")) {
+    String args = command.substring(8);
+    int first = args.indexOf(',');
+    int second = args.indexOf(',', first + 1);
+    if (first <= 0 || second <= first + 1 || second >= (int)args.length() - 1) {
+      Serial.println(F("TARGETS_ERROR:INVALID_FORMAT"));
+      return;
+    }
+    String stage = args.substring(0, first);
+    stage.trim();
+    stage.toUpperCase();
+    int index = stage == "STARTER" ? 0 : stage == "GROWER" ? 1 : stage == "FINISHER" ? 2 : -1;
+    if (index < 0) {
+      Serial.println(F("TARGETS_ERROR:INVALID_STAGE"));
+      return;
+    }
+    float low = args.substring(first + 1, second).toFloat();
+    float high = args.substring(second + 1).toFloat();
+    if (!validTargetRange(low, high)) {
+      Serial.println(F("TARGETS_ERROR:INVALID_RANGE"));
+      return;
+    }
+    stageTempMin[index] = low;
+    stageTempMax[index] = high;
+    saveTargets();
+    updateStageTargets();
+    controlTemperature();
+    Serial.print(F("TARGETS_OK:"));
+    Serial.print(stage);
+    Serial.print(',');
+    Serial.print(low, 1);
+    Serial.print(',');
+    Serial.println(high, 1);
     return;
   }
 
