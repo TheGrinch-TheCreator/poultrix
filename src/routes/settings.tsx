@@ -1,120 +1,203 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { ThemeToggle } from "@/components/poultrix/ThemeToggle";
-import { Switch } from "@/components/ui/switch";
-import { farm } from "@/lib/demo-data";
 import { Card, CardTitle, PageHeader } from "@/components/poultrix/ui";
 import { SystemPowerCard } from "@/components/poultrix/SystemPowerCard";
 import { StandardsCard } from "@/components/poultrix/StandardsCard";
-
-const FARM_NAME_KEY = "poultrix.farmName";
-const FARM_LOCATION_KEY = "poultrix.farmLocation";
+import { useOwner } from "@/components/poultrix/use-owner";
+import { getMyFarm, saveMyFarm, type PoultrixFarm } from "@/lib/farm-store";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
     meta: [
       { title: "Settings — POULTRIX" },
-      { name: "description", content: "Farm details, notification preferences and system settings." },
+      {
+        name: "description",
+        content: "Stage standards, farm details, appearance and system power.",
+      },
       { property: "og:title", content: "Settings — POULTRIX" },
-      { property: "og:description", content: "Farm details, notification preferences and system settings." },
+      {
+        property: "og:description",
+        content: "Stage standards, farm details, appearance and system power.",
+      },
     ],
   }),
   component: SettingsPage,
 });
 
-function SettingsPage() {
-  const [farmName, setFarmName] = useState(farm.name);
-  const [farmLocation, setFarmLocation] = useState(farm.location);
+const inputCls =
+  "mt-2 h-12 w-full rounded-lg border bg-background px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-70";
+
+/** Farm name and location, from the farm record in the owner's account
+ *  (the same record the header shows). Only the owner can change it. */
+function FarmCard() {
+  const { owner } = useOwner();
+  const [farm, setFarm] = useState<PoultrixFarm | null | undefined>(undefined);
+  const [loadError, setLoadError] = useState(false);
+  const [name, setName] = useState("");
+  const [location, setLocation] = useState("");
+  const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState("");
 
   useEffect(() => {
-    try {
-      setFarmName(localStorage.getItem(FARM_NAME_KEY) ?? farm.name);
-      setFarmLocation(localStorage.getItem(FARM_LOCATION_KEY) ?? farm.location);
-    } catch {
-      setSaveError("Browser storage is unavailable. Changes cannot be saved on this device.");
-    }
+    let active = true;
+    getMyFarm()
+      .then((row) => {
+        if (!active) return;
+        setFarm(row);
+        setName(row?.name ?? "");
+        setLocation(row?.location ?? "");
+      })
+      .catch(() => {
+        if (active) setLoadError(true);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  function saveFarmDetails(event: React.FormEvent<HTMLFormElement>) {
+  async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const name = farmName.trim();
-    const location = farmLocation.trim();
-    if (!name || !location) {
+    if (!farm) return;
+    const nextName = name.trim();
+    const nextLocation = location.trim();
+    if (!nextName || !nextLocation) {
       setSaved(false);
       setSaveError("Enter both the farm name and location.");
       return;
     }
+    setBusy(true);
+    setSaveError("");
     try {
-      localStorage.setItem(FARM_NAME_KEY, name);
-      localStorage.setItem(FARM_LOCATION_KEY, location);
-      setFarmName(name);
-      setFarmLocation(location);
+      // The bird count is kept as it is; it is managed on the Flock page.
+      const row = await saveMyFarm({
+        name: nextName,
+        location: nextLocation,
+        bird_count: farm.bird_count,
+      });
+      setFarm(row);
+      setName(row.name);
+      setLocation(row.location);
       setSaved(true);
-      setSaveError("");
-      window.dispatchEvent(new Event("poultrix:farm-updated"));
     } catch {
       setSaved(false);
-      setSaveError("Unable to save farm details in this browser.");
+      setSaveError("Couldn't save the farm details. Check the connection and try again.");
+    } finally {
+      setBusy(false);
     }
   }
 
+  const changed = !!farm && (name.trim() !== farm.name || location.trim() !== farm.location);
+
+  return (
+    <Card>
+      <CardTitle>Farm</CardTitle>
+      {loadError ? (
+        <p role="alert" className="text-sm text-danger-text">
+          Couldn't load the farm details. Reload the page to try again.
+        </p>
+      ) : farm === undefined ? (
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      ) : farm === null ? (
+        <p className="text-sm text-muted-foreground">
+          {owner === false
+            ? "The farm details are set by the farm owner."
+            : "No farm is registered to this account yet."}
+        </p>
+      ) : owner !== true ? (
+        <dl className="space-y-3 text-sm">
+          <div>
+            <dt className="text-xs text-muted-foreground">Farm name</dt>
+            <dd className="font-semibold">{farm.name}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">Location</dt>
+            <dd className="font-semibold">{farm.location}</dd>
+          </div>
+          {owner === false && (
+            <p className="text-muted-foreground">Only the farm owner can change these.</p>
+          )}
+        </dl>
+      ) : (
+        <form onSubmit={(e) => void save(e)} className="space-y-4">
+          <label className="block text-sm font-medium">
+            Farm name
+            <input
+              type="text"
+              value={name}
+              maxLength={100}
+              required
+              autoComplete="organization"
+              onChange={(event) => {
+                setName(event.target.value);
+                setSaved(false);
+              }}
+              className={inputCls}
+            />
+          </label>
+          <label className="block text-sm font-medium">
+            Location
+            <input
+              type="text"
+              value={location}
+              maxLength={160}
+              required
+              autoComplete="address-level2"
+              onChange={(event) => {
+                setLocation(event.target.value);
+                setSaved(false);
+              }}
+              className={inputCls}
+            />
+          </label>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <button
+              type="submit"
+              disabled={busy || !changed}
+              className="inline-flex h-12 items-center justify-center rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            >
+              {busy ? "Saving…" : "Save farm details"}
+            </button>
+            {saved && !changed && (
+              <span role="status" className="text-sm font-medium text-ok-text">
+                Saved
+              </span>
+            )}
+          </div>
+          {saveError && (
+            <p role="alert" className="text-sm font-medium text-danger-text">
+              {saveError}
+            </p>
+          )}
+          <p className="text-xs text-muted-foreground">
+            The number of birds is set on the Flock page.
+          </p>
+        </form>
+      )}
+    </Card>
+  );
+}
+
+function SettingsPage() {
   return (
     <>
       <PageHeader title="Settings" />
-      <div className="grid gap-5 lg:grid-cols-2">
-        <Card>
-          <CardTitle>Farm</CardTitle>
-          <form onSubmit={saveFarmDetails} className="mt-4 space-y-4">
-            <label className="block text-sm font-medium">
-              Farm name
-              <input
-                type="text"
-                value={farmName}
-                maxLength={100}
-                required
-                onChange={(event) => { setFarmName(event.target.value); setSaved(false); }}
-                placeholder="Enter farm name"
-                className="mt-2 w-full rounded-lg border bg-background px-3 py-2"
-              />
-            </label>
-            <label className="block text-sm font-medium">
-              Location
-              <input
-                type="text"
-                value={farmLocation}
-                maxLength={160}
-                required
-                onChange={(event) => { setFarmLocation(event.target.value); setSaved(false); }}
-                placeholder="Enter farm location"
-                className="mt-2 w-full rounded-lg border bg-background px-3 py-2"
-              />
-            </label>
-            <div className="flex items-center gap-3">
-              <button type="submit" className="rounded-lg bg-[#010736] px-4 py-2 text-sm font-semibold text-white hover:opacity-90 dark:bg-blue-700">
-                Save changes
-              </button>
-              {saved && <span role="status" className="text-sm text-green-600 dark:text-green-400">Farm details saved</span>}
-            </div>
-            {saveError && <p role="alert" className="text-sm text-danger-text">{saveError}</p>}
-            <p className="text-xs text-muted-foreground">
-              Farm details are saved in this browser. Manage the number of birds on the Flock page.
-            </p>
-          </form>
-        </Card>
-        <Card>
-          <CardTitle>Appearance</CardTitle>
-          <ThemeToggle />
-        </Card>
-        <Card>
-          <CardTitle>Notifications</CardTitle>
-          {["Critical alerts", "Low feed warnings", "Finisher stage reminder", "Connection problems"].map((n) => (
-            <label key={n} className="flex items-center justify-between border-b py-3 text-sm last:border-0"><span>{n}</span><Switch defaultChecked /></label>
-          ))}
-        </Card>
+      <div className="space-y-5">
         <StandardsCard />
-        <SystemPowerCard />
+        <div className="grid gap-5 lg:grid-cols-2">
+          <FarmCard />
+          <Card>
+            <CardTitle>Appearance</CardTitle>
+            <ThemeToggle />
+          </Card>
+        </div>
+        <section aria-labelledby="power-title">
+          <h2 id="power-title" className="mb-3 text-xl font-bold">
+            Restart and power
+          </h2>
+          <SystemPowerCard />
+        </section>
       </div>
     </>
   );

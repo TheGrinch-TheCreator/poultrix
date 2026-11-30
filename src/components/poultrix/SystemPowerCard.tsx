@@ -1,25 +1,23 @@
-// Safe restart / timed power-off of the Raspberry Pi (SPEC-system-power.md).
-// Owner account only (the gateway answers 403 OWNER_ONLY for others).
+// Safe restart / power-off of the Raspberry Pi (SPEC-system-power.md).
+// Owner account only (the gateway answers 403 OWNER_ONLY for others), so the
+// controls are shown only to the owner. Each action is confirmed inside the
+// card, never with a browser pop-up. Power-off always stays off: timed
+// power-off (RTC wake) is disabled after it failed Checkpoint P-A (2026-11-08).
 // No extra polling: the shared snapshot shows when the Pi is back.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { Card, CardTitle } from "@/components/poultrix/ui";
+import { useOwner } from "@/components/poultrix/use-owner";
 import { piErrorMessage, piJson } from "@/lib/pi-client";
 import { usePiSnapshot } from "@/lib/pi-snapshot";
 
 const STORAGE_KEY = "poultrix_power_action";
-// Timed power-off (RTC wake) is disabled: the Pi did not wake in Checkpoint P-A
-// (2026-11-08). Power off always stays off until it is fixed and re-tested.
 // The Pi needs well over this long to go down and come back, so a successful
 // snapshot after it means the Pi is really back (not the last poll before shutdown).
 const BACK_ONLINE_AFTER_MS = 45_000;
 
-type PendingAction = {
-  action: "reboot" | "power-off";
-  at: number;
-  wakeAt: string | null;
-  stayOff: boolean;
-};
-type PowerResponse = { success: boolean; wakeAt: string | null; stayOff: boolean };
+type Action = "reboot" | "power-off";
+type PendingAction = { action: Action; at: number };
 
 function readPending(): PendingAction | null {
   try {
@@ -39,16 +37,32 @@ function savePending(value: PendingAction | null) {
   }
 }
 
-const timeText = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "";
+const CONSEQUENCE: Record<Action, { title: string; body: string; yes: string }> = {
+  reboot: {
+    title: "Restart the system?",
+    body: "The app goes offline for about 2 minutes. Feeding is stopped first, and the climate control pauses briefly while the controller restarts.",
+    yes: "Restart now",
+  },
+  "power-off": {
+    title: "Power off and stay off?",
+    body: "Nothing can turn it back on remotely. The controller runs on the Raspberry Pi's power, so the heating bulbs and fans go off until someone at the farm presses the Pi's power button (or unplugs and replugs it). Chicks may get cold or hot.",
+    yes: "Power off: stays off",
+  },
+};
 
 export function SystemPowerCard() {
   const { snapshot, error, updatedAt } = usePiSnapshot();
+  const { owner, checkFailed } = useOwner();
   const [pending, setPending] = useState<PendingAction | null>(null);
+  const [confirming, setConfirming] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const yesRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => setPending(readPending()), []);
+  useEffect(() => {
+    if (confirming) yesRef.current?.focus();
+  }, [confirming]);
 
   // Clear the banner once the Pi answers again after going down.
   useEffect(() => {
@@ -61,11 +75,13 @@ export function SystemPowerCard() {
     ) {
       savePending(null);
       setPending(null);
-      setMessage(
-        pending.action === "reboot"
-          ? "The system restarted and is back online."
-          : "The system is back online.",
-      );
+      setMessage({
+        tone: "ok",
+        text:
+          pending.action === "reboot"
+            ? "The system restarted and is back online."
+            : "The system is back online.",
+      });
     }
   }, [pending, snapshot, error, updatedAt]);
 
@@ -74,34 +90,22 @@ export function SystemPowerCard() {
     {};
   const dispensing = Object.values(gates).some((gate) => gate?.status === "DISPENSING");
 
-  async function run(action: PendingAction["action"]) {
-    const stayOff = action === "power-off";
-    const prompt =
-      action === "reboot"
-        ? "Restart the system now?\n\nThe site goes offline for about 2 minutes. Feeding is stopped first, and climate control pauses briefly while the Arduino restarts."
-        : "Power off and STAY OFF?\n\nNothing can turn it back on remotely. Someone must press the Raspberry Pi's power button or unplug and replug it.\n\nThe Arduino is powered by the Pi: the heating bulbs, fans and LCD go OFF until then. Chicks may get cold or hot.";
-    if (!window.confirm(prompt)) return;
+  async function run(action: Action) {
+    setConfirming(null);
     setBusy(true);
     setMessage(null);
     try {
-      const body =
-        action === "reboot"
-          ? { confirm: "REBOOT" }
-          : { confirm: "POWEROFF", minutes: null, stayOff };
-      const result = await piJson<PowerResponse>(
-        action === "reboot" ? "/system/reboot" : "/system/power-off",
-        { body },
-      );
-      const next: PendingAction = {
-        action,
-        at: Date.now(),
-        wakeAt: result.wakeAt ?? null,
-        stayOff: Boolean(result.stayOff),
-      };
+      await piJson(action === "reboot" ? "/system/reboot" : "/system/power-off", {
+        body:
+          action === "reboot"
+            ? { confirm: "REBOOT" }
+            : { confirm: "POWEROFF", minutes: null, stayOff: true },
+      });
+      const next: PendingAction = { action, at: Date.now() };
       savePending(next);
       setPending(next);
     } catch (cause) {
-      setMessage(piErrorMessage(cause));
+      setMessage({ tone: "error", text: piErrorMessage(cause) });
     } finally {
       setBusy(false);
     }
@@ -109,54 +113,104 @@ export function SystemPowerCard() {
 
   const banner = pending
     ? pending.action === "reboot"
-      ? "Restarting… The site comes back by itself in about 2 minutes."
-      : pending.stayOff
-        ? "Powered off. Turn it on at the farm (Pi power button, or unplug and replug)."
-        : `Powered off until about ${timeText(pending.wakeAt)}. It turns itself back on.`
+      ? "Restarting… The app comes back by itself in about 2 minutes."
+      : "Powered off. Turn it on at the farm: press the Raspberry Pi's power button, or unplug and replug it."
     : null;
+  const blocked = busy || dispensing || !!pending;
 
   return (
-    <Card className="lg:col-span-2">
+    <Card className="border-danger/30">
       <CardTitle>System power</CardTitle>
       <p className="text-sm text-muted-foreground">
-        Restart or power off the Raspberry Pi safely. Feeding is stopped first. Only the farm
-        owner's account can do this.
+        Restart or power off the Raspberry Pi safely. Feeding is stopped first.
       </p>
       {banner && (
         <p
           role="status"
-          className="mt-3 rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm text-warn-text"
+          className="mt-3 rounded-xl border border-warn/40 bg-warn-soft p-3 text-sm text-foreground"
         >
           {banner}
         </p>
       )}
-      <div className="mt-4 flex flex-wrap items-center gap-3">
-        <button
-          className="rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-40 hover:bg-muted"
-          disabled={busy || dispensing || !!pending}
-          onClick={() => void run("reboot")}
+
+      {owner === false ? (
+        <p className="mt-4 text-sm text-muted-foreground">
+          Only the farm owner can restart or power off the system.
+        </p>
+      ) : owner === null ? (
+        <p className="mt-4 text-sm text-muted-foreground">
+          {checkFailed
+            ? "Couldn't check your account. Power controls are unavailable for now."
+            : "Checking your account…"}
+        </p>
+      ) : confirming ? (
+        <div
+          role="alertdialog"
+          aria-labelledby="power-confirm-title"
+          className="mt-4 rounded-xl border border-danger/40 bg-danger-soft p-4"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setConfirming(null);
+          }}
         >
-          Restart system
-        </button>
-        <button
-          className="rounded-lg border border-danger/50 px-4 py-2 text-sm font-medium text-danger-text disabled:opacity-40 hover:bg-danger/10"
-          disabled={busy || dispensing || !!pending}
-          onClick={() => void run("power-off")}
-        >
-          Power off (stays off)
-        </button>
-      </div>
-      {dispensing && (
-        <p className="mt-2 text-xs text-muted-foreground">
+          <p id="power-confirm-title" className="font-semibold">
+            {CONSEQUENCE[confirming].title}
+          </p>
+          <p className="mt-1 text-sm">{CONSEQUENCE[confirming].body}</p>
+          <div className="mt-4 flex flex-col gap-3 sm:flex-row">
+            <Button
+              ref={yesRef}
+              size="lg"
+              variant={confirming === "power-off" ? "destructive" : "default"}
+              className="h-12"
+              onClick={() => void run(confirming)}
+            >
+              {CONSEQUENCE[confirming].yes}
+            </Button>
+            <Button
+              variant="outline"
+              size="lg"
+              className="h-12"
+              onClick={() => setConfirming(null)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-4 flex flex-col gap-3 sm:flex-row">
+          <Button
+            variant="outline"
+            size="lg"
+            className="h-12"
+            disabled={blocked}
+            onClick={() => setConfirming("reboot")}
+          >
+            {busy ? "Working…" : "Restart system…"}
+          </Button>
+          <Button
+            variant="outline"
+            size="lg"
+            className="h-12 border-danger/50 text-danger-text hover:bg-danger-soft"
+            disabled={blocked}
+            onClick={() => setConfirming("power-off")}
+          >
+            Power off (stays off)…
+          </Button>
+        </div>
+      )}
+      {dispensing && owner && (
+        <p className="mt-2 text-sm text-muted-foreground">
           Unavailable while feed is being dispensed.
         </p>
       )}
-      <p className="mt-3 text-xs text-muted-foreground">
-        The Arduino is powered by the Raspberry Pi, so the heating bulbs, fans and LCD go off while the Pi
-        is off. After a power-off, someone at the farm must turn it back on (Pi power button, or
-        unplug and replug).
-      </p>
-      {message && <p className="mt-2 text-sm">{message}</p>}
+      {message && (
+        <p
+          role={message.tone === "error" ? "alert" : "status"}
+          className={`mt-3 text-sm ${message.tone === "error" ? "font-medium text-danger-text" : ""}`}
+        >
+          {message.text}
+        </p>
+      )}
     </Card>
   );
 }

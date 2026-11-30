@@ -12,13 +12,66 @@ import {
   type StandardStage,
   type StandardsForm,
   type StandardsInfo,
+  type StandardsValues,
 } from "@/lib/standards";
+import { standardsChanges } from "@/components/poultrix/standards-changes";
 
-const inputCls = "mt-1 w-full rounded-lg border bg-background px-3 py-2 text-sm";
+// 16 px text so phones don't zoom in on focus; 48 px owner controls.
+const inputCls =
+  "mt-1 h-12 w-full rounded-lg border bg-background px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 const primaryBtn =
-  "rounded-lg bg-[#010736] px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50 dark:bg-blue-700";
+  "inline-flex h-12 items-center justify-center rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
 const secondaryBtn =
-  "inline-flex items-center gap-1.5 rounded-lg border px-4 py-2 text-sm font-semibold hover:bg-muted disabled:opacity-50";
+  "inline-flex h-12 items-center gap-1.5 rounded-lg border px-5 text-sm font-semibold transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
+
+/** In-card confirmation listing the changes before standards are applied. */
+export function StandardsConfirm({
+  changes,
+  yes,
+  busy,
+  onYes,
+  onCancel,
+}: {
+  changes: string[];
+  yes: string;
+  busy: boolean;
+  onYes: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div
+      role="alertdialog"
+      aria-label="Confirm the new standards"
+      className="rounded-xl border border-warn/40 bg-warn-soft p-4"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !busy) onCancel();
+      }}
+    >
+      <p className="font-semibold">Apply these standards?</p>
+      {changes.length ? (
+        <ul className="mt-2 list-inside list-disc space-y-1 text-sm">
+          {changes.map((c) => (
+            <li key={c}>{c}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-1 text-sm">No values change from what's in use now.</p>
+      )}
+      <p className="mt-2 text-sm">
+        The controller switches to the new temperatures right away; feeding uses the new amounts and
+        times from the next session.
+      </p>
+      <div className="mt-4 flex flex-col gap-3 sm:flex-row">
+        <button type="button" className={primaryBtn} disabled={busy} onClick={onYes} autoFocus>
+          {busy ? "Saving…" : yes}
+        </button>
+        <button type="button" className={secondaryBtn} disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
 
 /** Custom standards editor: per stage feed per bird, feeding times and the
  *  temperature range. PCARRD values are the defaults and placeholders. */
@@ -35,6 +88,7 @@ export function StandardsEditor({
   const [errors, setErrors] = useState<FormErrors>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [pendingValues, setPendingValues] = useState<StandardsValues | null>(null);
   const readOnly = !info.isOwner;
 
   useEffect(() => {
@@ -46,17 +100,28 @@ export function StandardsEditor({
     setMessage("");
   }
 
-  async function save() {
+  /** Check the form, then ask in the card before applying. */
+  function review() {
     const checked = validateStandards(form, info.pcarrd, info.limits);
     setErrors(checked.errors);
     if (!checked.values) {
-      setMessage("Check the highlighted values.");
+      const count = Object.keys(checked.errors).length;
+      setMessage(`Check the ${count === 1 ? "highlighted value" : `${count} highlighted values`}.`);
       return;
     }
+    setMessage("");
+    setPendingValues(checked.values);
+  }
+
+  async function save() {
+    if (!pendingValues) return;
     setBusy(true);
     try {
-      const saved = await saveStandards("custom", checked.values);
-      setMessage("Custom standards saved. Feeding uses them from the next session.");
+      const saved = await saveStandards("custom", pendingValues);
+      setPendingValues(null);
+      setMessage(
+        "Saved. The controller now holds these temperatures; feeding uses them from the next session.",
+      );
       onSaved(saved);
     } catch (error) {
       setMessage(piErrorMessage(error));
@@ -118,8 +183,8 @@ export function StandardsEditor({
                     />
                     <button
                       type="button"
-                      aria-label="Remove time"
-                      className="rounded-lg border p-2 hover:bg-muted"
+                      aria-label={`Remove ${STAGE_LABEL[stage]} feeding time ${time || index + 1}`}
+                      className="grid h-12 w-12 shrink-0 place-items-center rounded-lg border hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       onClick={() =>
                         update(stage, { times: item.times.filter((_, i) => i !== index) })
                       }
@@ -185,10 +250,18 @@ export function StandardsEditor({
         <p className="text-sm text-muted-foreground">
           Only the farm owner can change the standards.
         </p>
+      ) : pendingValues ? (
+        <StandardsConfirm
+          changes={standardsChanges(info.active, pendingValues)}
+          yes="Apply my standards"
+          busy={busy}
+          onYes={() => void save()}
+          onCancel={() => setPendingValues(null)}
+        />
       ) : (
-        <div className="flex flex-wrap items-center gap-3">
-          <button type="button" className={primaryBtn} disabled={busy} onClick={() => void save()}>
-            {busy ? "Saving…" : "Save my standards"}
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+          <button type="button" className={primaryBtn} disabled={busy} onClick={review}>
+            Save my standards…
           </button>
           <button
             type="button"
@@ -206,7 +279,7 @@ export function StandardsEditor({
           </button>
           {onCancel && (
             <button type="button" className={secondaryBtn} disabled={busy} onClick={onCancel}>
-              Back
+              Back without saving
             </button>
           )}
         </div>
@@ -221,11 +294,7 @@ export function StandardsEditor({
 }
 
 function FieldError({ text }: { text?: string | undefined }) {
-  return text ? (
-    <span role="alert" className="mt-1 block text-xs text-danger-text">
-      {text}
-    </span>
-  ) : null;
+  return text ? <span className="mt-1 block text-xs text-danger-text">{text}</span> : null;
 }
 
 /** Current values, read-only (Settings summary). */
