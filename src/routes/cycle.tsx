@@ -47,6 +47,10 @@ function clockTime(hhmm: string): string {
 }
 const grams = (value: number) =>
   `${value.toLocaleString(undefined, { maximumFractionDigits: 1 })} g`;
+/** Feed per bird per session: 2 decimals (like the Pi's feedPerBirdSessionGrams),
+ *  since one bird's share is small (24.6 g ÷ 6 = 4.1 g, 67.1 g ÷ 4 = 16.78 g). */
+const perSessionGrams = (value: number) =>
+  `${value.toLocaleString(undefined, { maximumFractionDigits: 2 })} g`;
 
 function CyclePage() {
   const { data: hardware, error, errorCode } = useHardware();
@@ -199,6 +203,13 @@ function CyclePage() {
                       {values.feedBands.map((band, i) => (
                         <dd key={band.fromDay} className="tabular-nums">
                           <span className="font-semibold">{grams(band.gramsPerBird)}</span>
+                          {/* Per bird per session: the day's feed split over the stage's sessions. */}
+                          {sessions > 0 && (
+                            <span className="text-muted-foreground">
+                              {" "}
+                              · {perSessionGrams(band.gramsPerBird / sessions)} a session
+                            </span>
+                          )}
                           {values.feedBands.length > 1 && (
                             <span className="text-muted-foreground">
                               {" "}
