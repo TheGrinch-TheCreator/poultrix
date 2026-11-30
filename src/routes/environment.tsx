@@ -301,7 +301,21 @@ function farmTime(ms: number, withDate: boolean): string {
   });
 }
 
+/** Chart line animation, off when the device asks for reduced motion. */
+function useChartAnimation(): boolean {
+  const [animate, setAnimate] = useState(true);
+  useEffect(() => {
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => setAnimate(!query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return animate;
+}
+
 function HistorySection({ target }: { target: { min: number; max: number } | undefined }) {
+  const animate = useChartAnimation();
   const [days, setDays] = useState(1);
   const [history, setHistory] = useState<EnvReading[] | null>(null);
   const [historyError, setHistoryError] = useState("");
@@ -351,11 +365,24 @@ function HistorySection({ target }: { target: { min: number; max: number } | und
     .sort((a, b) => a.t - b.t);
   const temps = rows.map((r) => r.temperature).filter((v): v is number => typeof v === "number");
   const outside = target ? temps.filter((v) => v < target.min || v > target.max).length : 0;
+  // The Pi returns at most the newest 1,500 readings (one every 15 s, about
+  // 6 hours), so say exactly which span is shown rather than "last 24 hours".
+  const first = rows[0]?.t ?? null;
+  const last = rows[rows.length - 1]?.t ?? null;
+  const withDate =
+    first !== null && last !== null
+      ? new Date(first).toLocaleDateString("en-CA", { timeZone: FARM_TZ }) !==
+        new Date(last).toLocaleDateString("en-CA", { timeZone: FARM_TZ })
+      : days !== 1;
+  const capped =
+    rows.length >= 1500 &&
+    first !== null &&
+    last !== null &&
+    last - first < days * 86_400_000 * 0.95;
   const summary =
-    temps.length > 0
-      ? `${days === 1 ? "Last 24 hours" : `Last ${days} days`}: ${degrees(Math.min(...temps))} to ${degrees(Math.max(...temps))} across ${temps.length} readings${target ? `; ${outside} outside the target` : ""}.`
+    temps.length > 0 && first !== null && last !== null
+      ? `${farmTime(first, withDate)} – ${farmTime(last, withDate)}: ${degrees(Math.min(...temps))} to ${degrees(Math.max(...temps))} across ${temps.length} readings${target ? `; ${outside} outside the target` : ""}.${capped ? " Only the most recent readings are available for this range." : ""}`
       : null;
-  const withDate = days !== 1;
 
   const empty = (
     <p className="grid h-full place-items-center text-sm text-muted-foreground">
@@ -443,7 +470,7 @@ function HistorySection({ target }: { target: { min: number; max: number } | und
                     strokeWidth={2}
                     dot={false}
                     connectNulls={false}
-                    isAnimationActive={false}
+                    isAnimationActive={animate}
                   />
                 </LineChart>
               </ResponsiveContainer>
@@ -476,7 +503,7 @@ function HistorySection({ target }: { target: { min: number; max: number } | und
                       strokeWidth={2}
                       dot={false}
                       connectNulls={false}
-                      isAnimationActive={false}
+                      isAnimationActive={animate}
                     />
                   </LineChart>
                 </ResponsiveContainer>
@@ -505,7 +532,7 @@ function HistorySection({ target }: { target: { min: number; max: number } | und
                       strokeWidth={2}
                       dot={false}
                       connectNulls={false}
-                      isAnimationActive={false}
+                      isAnimationActive={animate}
                     />
                   </LineChart>
                 </ResponsiveContainer>
