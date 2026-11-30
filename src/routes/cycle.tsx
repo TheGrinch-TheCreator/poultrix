@@ -1,91 +1,264 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { Hand } from "lucide-react";
-import { useEffect, useState } from "react";
-import { STAGES } from "@/lib/demo-data";
-import { useHardware, stageName } from "@/lib/live-hardware";
-import { PageHeader, StageBadge, stageBar } from "@/components/poultrix/ui";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { ChevronRight } from "lucide-react";
+import { Card, CardTitle, PageHeader, StageBadge, stageBar } from "@/components/poultrix/ui";
 import { StandardsBadge } from "@/components/poultrix/StandardsBadge";
+import { BatchDaySummary } from "@/components/poultrix/StageSchedule";
+import { systemLink, useMissedPolls } from "@/components/poultrix/system-status";
+import { useAI, useHardware, stageName } from "@/lib/live-hardware";
+import { usePiResource } from "@/lib/live-endpoints";
+import {
+  bandLabel,
+  STAGE_LABEL,
+  STANDARD_STAGES,
+  useStandards,
+  type StandardStage,
+} from "@/lib/standards";
+import type { Stage } from "@/lib/demo-data";
 
 export const Route = createFileRoute("/cycle")({
   head: () => ({
     meta: [
       { title: "Growth Cycle — POULTRIX" },
-      { name: "description", content: "The 35-day broiler cycle: Starter, Grower and Finisher feed, temperature and lighting targets." },
+      {
+        name: "description",
+        content:
+          "The stage plan for this batch: days, feed per bird, feeding times and temperature for each stage.",
+      },
       { property: "og:title", content: "Growth Cycle — POULTRIX" },
-      { property: "og:description", content: "The 35-day broiler cycle: Starter, Grower and Finisher feed, temperature and lighting targets." },
+      {
+        property: "og:description",
+        content:
+          "The stage plan for this batch: days, feed per bird, feeding times and temperature for each stage.",
+      },
     ],
   }),
   component: CyclePage,
 });
 
-function CyclePage() {
-  const [birds, setBirds] = useState<number | null>(null);
-  const { data: hardware } = useHardware();
-  const confirmedStage = stageName(hardware?.stage);
+/** "14:00" → "2:00 PM" (a farm clock time, shown as written). */
+function clockTime(hhmm: string): string {
+  const match = /^(\d{1,2}):(\d{2})/.exec(hhmm);
+  if (!match) return hhmm;
+  return new Date(2000, 0, 1, Number(match[1]), Number(match[2])).toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+const grams = (value: number) =>
+  `${value.toLocaleString(undefined, { maximumFractionDigits: 1 })} g`;
 
-  useEffect(() => {
-    function syncBirdCount() {
-      try {
-        const raw = localStorage.getItem("poultrix.birdCount");
-        const count = raw !== null && /^\d+$/.test(raw) ? Number(raw) : 0;
-        setBirds(Number.isSafeInteger(count) && count > 0 ? count : null);
-      } catch {
-        setBirds(null);
-      }
-    }
-    syncBirdCount();
-    window.addEventListener("storage", syncBirdCount);
-    window.addEventListener("focus", syncBirdCount);
-    return () => {
-      window.removeEventListener("storage", syncBirdCount);
-      window.removeEventListener("focus", syncBirdCount);
-    };
-  }, []);
+function CyclePage() {
+  const { data: hardware, error, errorCode } = useHardware();
+  const missedPolls = useMissedPolls();
+  const system = systemLink(hardware, error, errorCode, missedPolls);
+  const { data: ai } = useAI();
+  const { data: standards, error: standardsError } = useStandards();
+  // The bird count the Pi feeds for (the same once-a-minute resource Flock and Feeding use).
+  const { data: plan } = usePiResource<{ birdCount?: number | null }>("/feeding/config", 60_000);
+  const birds =
+    typeof plan?.birdCount === "number" && Number.isInteger(plan.birdCount) && plan.birdCount > 0
+      ? plan.birdCount
+      : null;
+
+  const confirmed = stageName(hardware?.stage) as Stage | null;
+  const schedule = ai?.schedule;
+  const batchDay = typeof schedule?.batchDay === "number" ? schedule.batchDay : null;
+
+  // Cycle bar from the standards' own stage days; today's marker from the Pi's batch day.
+  const lastDay = standards
+    ? Math.max(...STANDARD_STAGES.map((s) => standards.stageDays[s].toDay))
+    : null;
+  const firstDay = standards
+    ? Math.min(...STANDARD_STAGES.map((s) => standards.stageDays[s].fromDay))
+    : 1;
+  const span = lastDay !== null ? lastDay - firstDay + 1 : null;
+  const markerPct =
+    batchDay !== null && span
+      ? Math.min(
+          100,
+          Math.max(0, ((Math.min(batchDay, lastDay ?? batchDay) - firstDay + 0.5) / span) * 100),
+        )
+      : null;
 
   return (
     <>
-      <PageHeader title="Growth Cycle" subtitle="The AI decides the stage from the camera. Days are only a rough guide." right={<StandardsBadge />} />
-      <div className="card-surface mb-5 p-5">
-        <div className="relative flex h-10 overflow-hidden rounded-full">
-          {STAGES.map((s) => (
-            <div key={s.name} className={`${stageBar[s.name]} flex items-center justify-center text-xs font-bold text-primary-foreground`} style={{ flex: s.days[1] - s.days[0] + 1 }}>{s.name}</div>
-          ))}
-          
-        </div>
-        <div className="mt-2 flex justify-between text-xs text-muted-foreground"><span>Starter</span><span>Now: {confirmedStage ? `${confirmedStage} (confirmed)` : "Awaiting confirmed stage"}</span><span>Finisher</span></div>
-      </div>
+      <PageHeader
+        title="Growth Cycle"
+        subtitle="The AI confirms the stage. The batch day decides when it may check."
+        right={<StandardsBadge />}
+      />
 
-      <div className="grid gap-5 md:grid-cols-3">
-        {STAGES.map((s) => {
-          const current = s.name === confirmedStage;
-          const perBirdRange: Record<string, [number, number]> = { Starter: [13, 35], Grower: [50, 100], Finisher: [120, 160] };
-          const [low, high] = perBirdRange[s.name];
-          const sessions = s.sessions.length;
-          const dailyRange = birds ? `${(birds * low).toLocaleString()}–${(birds * high).toLocaleString()} g/day for ${birds.toLocaleString()} birds` : "Set bird count on Flock page";
-          const sessionRange = birds ? `${(birds * low / sessions).toLocaleString(undefined, { maximumFractionDigits: 1 })}–${(birds * high / sessions).toLocaleString(undefined, { maximumFractionDigits: 1 })} g/session (${sessions} sessions/day)` : "Set bird count on Flock page";
-          return (
-            <div key={s.name} className={`card-surface p-5 ${current ? "ring-2 ring-primary" : ""}`}>
-              <div className="flex items-center justify-between"><StageBadge stage={s.name} size="lg" />{current && <span className="text-xs font-bold text-primary">NOW</span>}</div>
-              <div className="num mt-3 text-2xl font-bold"><span className="text-sm font-medium text-muted-foreground">Usually about day {s.days[0]}–{s.days[1]}</span></div>
-              <dl className="mt-4 space-y-2 text-sm">
-                <div><dt className="text-xs text-muted-foreground">Feed</dt><dd className="font-semibold">{s.feed}</dd></div>
-                <div><dt className="text-xs text-muted-foreground">Amount</dt><dd>{dailyRange}</dd><dd className="text-xs text-muted-foreground">{low}–{high} g/bird/day</dd></div>
-                <div><dt className="text-xs text-muted-foreground">Per feeding session</dt><dd>{sessionRange}</dd></div>
-                <div><dt className="text-xs text-muted-foreground">Temperature</dt><dd>{s.tempNote}</dd></div>
-                <div><dt className="text-xs text-muted-foreground">Light</dt><dd>{s.light}</dd></div>
-              </dl>
+      {/* Where the batch is. */}
+      <Card className="mb-5">
+        <CardTitle
+          right={
+            <Link
+              to="/flock"
+              className="-my-2 inline-flex min-h-10 items-center gap-1 rounded-md px-1 text-sm font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Flock <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          }
+        >
+          This batch
+        </CardTitle>
+        {system.state === "checking" ? (
+          <p className="text-muted-foreground">Checking the farm…</p>
+        ) : system.state === "pi-offline" ? (
+          <p className="text-muted-foreground">Can't reach the farm right now.</p>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+              <span className="num text-4xl font-extrabold">
+                {batchDay !== null ? `Day ${batchDay}` : "—"}
+              </span>
+              {confirmed ? (
+                <StageBadge stage={confirmed} size="lg" />
+              ) : (
+                <span className="pb-1 text-sm text-muted-foreground">Stage not confirmed yet</span>
+              )}
             </div>
-          );
-        })}
-      </div>
+            <BatchDaySummary schedule={schedule} showDay={false} />
+          </>
+        )}
 
-      <div className="mt-5 flex items-start gap-3 rounded-xl border-2 border-dashed border-warn/50 bg-warn-soft p-5">
-        <Hand className="mt-0.5 h-5 w-5 shrink-0 text-warn-text" />
-        <div>
-          <div className="text-xs font-bold uppercase tracking-wider text-warn-text">When AI detects Finisher · Action required</div>
-          <p className="font-semibold">Change Compartment 1 from Starter Crumble to Finisher Pellet.</p>
+        {standards && span && (
+          <div className="mt-5">
+            <div className="relative">
+              <div className="flex h-9 overflow-hidden rounded-full" aria-hidden="true">
+                {STANDARD_STAGES.map((s) => {
+                  const days = standards.stageDays[s];
+                  return (
+                    <div
+                      key={s}
+                      className={`${stageBar[STAGE_LABEL[s] as Stage]} flex min-w-0 items-center justify-center px-1 text-xs font-bold text-primary-foreground`}
+                      style={{ flex: days.toDay - days.fromDay + 1 }}
+                    >
+                      <span className="truncate">{STAGE_LABEL[s]}</span>
+                    </div>
+                  );
+                })}
+              </div>
+              {markerPct !== null && (
+                <div
+                  className="absolute -top-1.5 h-12 w-1 -translate-x-1/2 rounded-full bg-foreground"
+                  style={{ left: `${markerPct}%` }}
+                  aria-hidden="true"
+                />
+              )}
+            </div>
+            <div className="mt-2 flex justify-between text-xs tabular-nums text-muted-foreground">
+              <span>Day {firstDay}</span>
+              {batchDay !== null && (
+                <span className="font-semibold text-foreground">Today: day {batchDay}</span>
+              )}
+              <span>Day {lastDay}</span>
+            </div>
+            <p className="sr-only">
+              {batchDay !== null ? `Today is day ${batchDay} of the batch. ` : ""}
+              {STANDARD_STAGES.map(
+                (s) =>
+                  `${STAGE_LABEL[s]}: days ${standards.stageDays[s].fromDay} to ${standards.stageDays[s].toDay}.`,
+              ).join(" ")}
+            </p>
+          </div>
+        )}
+      </Card>
+
+      {/* What each stage needs. */}
+      <h2 className="mb-3 text-xl font-bold">Stage plan</h2>
+      {!standards ? (
+        <Card>
+          <p className="text-sm text-muted-foreground">
+            {standardsError
+              ? "Couldn't load the stage standards. They'll retry shortly."
+              : "Checking…"}
+          </p>
+        </Card>
+      ) : (
+        <div className="grid gap-5 md:grid-cols-3">
+          {STANDARD_STAGES.map((s: StandardStage) => {
+            const name = STAGE_LABEL[s];
+            const current = confirmed === name;
+            const values = standards.active[s];
+            const days = standards.stageDays[s];
+            const sessions = values.times.length;
+            return (
+              <Card key={s} className={current ? "ring-2 ring-primary" : ""}>
+                <div aria-current={current ? "step" : undefined}>
+                  <div className="flex items-center justify-between gap-2">
+                    <StageBadge stage={name as Stage} size="lg" />
+                    {current && <span className="text-xs font-bold text-primary">Now</span>}
+                  </div>
+                  <p className="mt-2 text-sm text-muted-foreground tabular-nums">
+                    Days {days.fromDay}–{days.toDay}
+                  </p>
+                  <dl className="mt-4 space-y-3 text-sm">
+                    <div>
+                      <dt className="text-xs text-muted-foreground">Feed per bird per day</dt>
+                      {values.feedBands.map((band, i) => (
+                        <dd key={band.fromDay} className="tabular-nums">
+                          <span className="font-semibold">{grams(band.gramsPerBird)}</span>
+                          {values.feedBands.length > 1 && (
+                            <span className="text-muted-foreground">
+                              {" "}
+                              · {bandLabel(s, i, standards.active, days.toDay)}
+                            </span>
+                          )}
+                          {birds && (
+                            <span className="block text-xs text-muted-foreground">
+                              {grams(band.gramsPerBird * birds)} a day for {birds} birds
+                              {sessions > 0
+                                ? ` · ${grams((band.gramsPerBird * birds) / sessions)} a session`
+                                : ""}
+                            </span>
+                          )}
+                        </dd>
+                      ))}
+                    </div>
+                    <div>
+                      <dt className="text-xs text-muted-foreground">
+                        Feeding times ({sessions} a day)
+                      </dt>
+                      <dd className="tabular-nums">
+                        {values.times.map(clockTime).join(" · ") || "—"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-muted-foreground">House temperature</dt>
+                      <dd className="font-semibold tabular-nums">
+                        {values.temperatureMin}–{values.temperatureMax} °C
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+              </Card>
+            );
+          })}
         </div>
-      </div>
+      )}
+
+      <p className="mt-5 text-sm text-muted-foreground">
+        {standards
+          ? `These are the ${standards.source === "custom" ? "farm's custom" : "PCARRD"} standards in use. `
+          : ""}
+        {birds ? "" : "Set the bird count on Flock to see amounts for the whole flock. "}
+        Live temperature and devices are on{" "}
+        <Link
+          to="/environment"
+          className="font-semibold text-primary underline-offset-4 hover:underline"
+        >
+          Climate
+        </Link>
+        ; feeding is on{" "}
+        <Link
+          to="/feeding"
+          className="font-semibold text-primary underline-offset-4 hover:underline"
+        >
+          Feeding
+        </Link>
+        .
+      </p>
     </>
   );
 }
