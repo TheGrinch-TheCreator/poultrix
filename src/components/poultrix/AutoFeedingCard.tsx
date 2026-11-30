@@ -38,6 +38,14 @@ const RESULT_LABEL: Record<FeedingSessionRecord["result"], string> = {
 const grams = (value: number | null | undefined) =>
   typeof value === "number" ? `${Math.round(value)} g` : "—";
 
+/** The session amount exactly as the Pi computes it (birds × g/bird/day ÷
+ *  sessions, e.g. 117.4 g), not rounded to whole grams; the 2-decimal cap
+ *  only hides floating-point noise such as 217.39999. */
+const sessionGrams = (value: number | null | undefined) =>
+  typeof value === "number"
+    ? `${value.toLocaleString("en-US", { maximumFractionDigits: 2 })} g`
+    : "—";
+
 /** `isOwner`: switching automatic feeding and Feed now are owner actions. */
 export function AutoFeedingCard({ isOwner }: { isOwner: boolean | null }) {
   const { data, error, reload } = usePiResource<AutomaticStatus>("/feeding/sessions", 30_000);
@@ -70,8 +78,8 @@ export function AutoFeedingCard({ isOwner }: { isOwner: boolean | null }) {
     if (
       !(await ask(
         topUp
-          ? `Feed now? Poultrix tops the trough up to one session amount (${grams(data.targetGrams)}) for the confirmed stage.`
-          : `Feed now? Poultrix dispenses one session amount (${grams(data.targetGrams)}) for the confirmed stage, even if the trough still has feed.`,
+          ? `Feed now? Poultrix tops the trough up to one session amount (${sessionGrams(data.targetGrams)}) for the confirmed stage.`
+          : `Feed now? Poultrix dispenses one session amount (${sessionGrams(data.targetGrams)}) for the confirmed stage, even if the trough still has feed.`,
         "Feed now",
       ))
     )
@@ -84,8 +92,8 @@ export function AutoFeedingCard({ isOwner }: { isOwner: boolean | null }) {
         // The trough already holds a session: dispense the full amount only if confirmed.
         if (
           !(await ask(
-            `${result.message} The trough already has enough for this session. Dispense the full ${grams(result.targetGrams)} anyway?`,
-            `Dispense ${grams(result.targetGrams)}`,
+            `${result.message} The trough already has enough for this session. Dispense the full ${sessionGrams(result.targetGrams)} anyway?`,
+            `Dispense ${sessionGrams(result.targetGrams)}`,
           ))
         ) {
           setMessage(`Not fed: the trough already has ${grams(result.troughGrams)}.`);
@@ -159,8 +167,8 @@ export function AutoFeedingCard({ isOwner }: { isOwner: boolean | null }) {
               ? "Locked until the supervised feeding test is passed on the farm."
               : data.active
                 ? data.mode === "top_up"
-                  ? `Each session tops the trough up to the session amount (${grams(data.targetGrams)}): it dispenses only what the trough lacks.`
-                  : `Each session dispenses the full amount (${grams(data.targetGrams)}) unless the trough already holds more than ${grams((data.targetGrams ?? 0) + data.fullMarginGrams)}.`
+                  ? `Each session tops the trough up to the session amount (${sessionGrams(data.targetGrams)}): it dispenses only what the trough lacks.`
+                  : `Each session dispenses the full amount (${sessionGrams(data.targetGrams)}) unless the trough already holds more than ${sessionGrams((data.targetGrams ?? 0) + data.fullMarginGrams)}.`
                 : data.disabledReason
                   ? `Off: ${reasonText(data.disabledReason)}.`
                   : "Off."}
@@ -168,7 +176,7 @@ export function AutoFeedingCard({ isOwner }: { isOwner: boolean | null }) {
           <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div className="rounded-lg bg-surface p-3">
               <p className="text-xs text-muted-foreground">Session amount</p>
-              <p className="mt-1 font-semibold">{grams(data.targetGrams)}</p>
+              <p className="mt-1 font-semibold">{sessionGrams(data.targetGrams)}</p>
             </div>
             <div className="rounded-lg bg-surface p-3">
               <p className="text-xs text-muted-foreground">Times</p>
@@ -217,7 +225,7 @@ export function AutoFeedingCard({ isOwner }: { isOwner: boolean | null }) {
                   disabled={busy || !!question || manualRunning || !data.targetGrams}
                   onClick={() => void feedNow()}
                 >
-                  {manualRunning ? "Feeding…" : `Feed now (${grams(data.targetGrams)})`}
+                  {manualRunning ? "Feeding…" : `Feed now (${sessionGrams(data.targetGrams)})`}
                 </button>
               )}
             </div>
