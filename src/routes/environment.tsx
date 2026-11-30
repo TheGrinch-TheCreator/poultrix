@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { AlertTriangle, Droplets, Fan, Flame, Lightbulb, Sun, Thermometer } from "lucide-react";
+import { AlertTriangle, Droplets, Sun, Thermometer } from "lucide-react";
+import { BulbIcon, FanIcon, FireIcon } from "@/components/poultrix/DeviceIcons";
 import {
   CartesianGrid,
   Line,
@@ -140,7 +141,7 @@ function ClimatePage() {
         <CardTitle>What the controller is doing</CardTitle>
         <div className="grid gap-3 md:grid-cols-3">
           <DeviceTile
-            icon={<Fan className="h-5 w-5" />}
+            icon={<FanIcon on={fansOn !== null && fansOn > 0} />}
             label="Fans"
             on={fansOn === null ? null : fansOn > 0}
             value={
@@ -154,7 +155,7 @@ function ClimatePage() {
             }
           />
           <DeviceTile
-            icon={<Flame className="h-5 w-5" />}
+            icon={<FireIcon on={heaterOn === true} />}
             label={HEATING_NAME}
             detail={HEATING_DETAIL}
             on={heaterOn}
@@ -166,7 +167,7 @@ function ClimatePage() {
             }
           />
           <DeviceTile
-            icon={<Lightbulb className="h-5 w-5" />}
+            icon={<BulbIcon on={ledOn === true} />}
             label="Light"
             on={ledOn}
             value={ledOn === null ? "Unknown" : ledOn ? "On" : "Off"}
