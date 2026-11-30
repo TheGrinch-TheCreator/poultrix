@@ -40,10 +40,9 @@ const NAV = [
   { to: "/feeding", label: "Feeding", icon: Wheat },
   { to: "/environment", label: "Climate", icon: Thermometer },
   { to: "/ai-stage", label: "AI Growth Stage", icon: ScanEye },
-  { to: "/alerts", label: "Alerts", icon: Bell },
-  { to: "/hardware", label: "System Status", icon: Cpu },
   { to: "/cycle", label: "Growth Cycle", icon: CalendarRange },
   { to: "/history", label: "History", icon: LineChart },
+  { to: "/hardware", label: "System Status", icon: Cpu },
   { to: "/settings", label: "Settings", icon: Settings },
 ] as const;
 
@@ -119,11 +118,6 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 <Icon className={`h-[18px] w-[18px] ${on ? "text-sidebar-primary" : ""}`} />
                 <span className="flex-1">{label}</span>
-                {to === "/alerts" && active > 0 && (
-                  <span className="rounded-full bg-sidebar-primary px-2 text-xs font-bold text-sidebar-primary-foreground">
-                    {active}
-                  </span>
-                )}
               </Link>
             );
           })}
