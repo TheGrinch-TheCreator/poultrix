@@ -153,11 +153,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
             <div className="min-w-0">
               <div className="truncate font-semibold">{savedFarm?.name ?? "Poultrix"}</div>
-              {/* Day and stage; on the Dashboard's phone layout the status line already says it. */}
+              {/* Day and stage, on every page and screen size. */}
               {(typeof batchDay === "number" || confirmedStage) && (
-                <div
-                  className={`truncate text-xs text-muted-foreground ${path === "/" ? "hidden sm:block" : ""}`}
-                >
+                <div className="truncate text-xs text-muted-foreground">
                   {[typeof batchDay === "number" ? `Day ${batchDay}` : null, confirmedStage]
                     .filter(Boolean)
                     .join(" · ")}
