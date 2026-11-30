@@ -1,10 +1,15 @@
 // Growth Cycle: the flock's bird (by confirmed stage) runs along the stage bar
-// to today's batch day once, then stays there pecking at the ground, looking
+// to today's batch day (once per session), then stays there pecking at the ground, looking
 // around and blinking. Decorative: the day and stage
 // are also given as text, so the drawing is hidden from screen readers.
-import { useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 
 type BirdStage = "Starter" | "Grower" | "Finisher";
+type Phase = "run" | "slowing" | "idle";
+
+/** The run plays once per browser session; later visits start with the bird
+ *  already at today's day. */
+const RAN_KEY = "poultrix.birdRan";
 
 /** Rendered width per stage: a small chick, a young bird, a full-grown broiler. */
 const WIDTH: Record<BirdStage, number> = { Starter: 30, Grower: 40, Finisher: 52 };
@@ -164,11 +169,33 @@ function Finisher() {
  * `pct` (today's batch day, 0–100 % of the bar), then idling there.
  */
 export function RunningBird({ stage, pct }: { stage: BirdStage; pct: number }) {
-  const [running, setRunning] = useState(true);
+  // null until mounted: the server can't know whether this session saw the run.
+  const [phase, setPhase] = useState<Phase | null>(null);
   const width = WIDTH[stage];
   // About 4 s of running (a little less for a very short run), so the run
   // can be watched before the bird arrives.
   const time = 2.5 + (pct / 100) * 1.5;
+
+  useEffect(() => {
+    let ran = false;
+    try {
+      ran = sessionStorage.getItem(RAN_KEY) === "1";
+      sessionStorage.setItem(RAN_KEY, "1");
+    } catch {
+      /* storage unavailable: just run */
+    }
+    setPhase(ran ? "idle" : "run");
+  }, []);
+
+  // The travel slows over its last stretch, so the legs slow too (no sliding feet).
+  useEffect(() => {
+    if (phase !== "run") return;
+    const timer = window.setTimeout(() => setPhase("slowing"), time * 780);
+    return () => window.clearTimeout(timer);
+  }, [phase, time]);
+
+  if (phase === null) return null;
+  const moving = phase !== "idle";
   return (
     <div
       className="pointer-events-none absolute inset-0"
@@ -176,16 +203,16 @@ export function RunningBird({ stage, pct }: { stage: BirdStage; pct: number }) {
       style={{ "--bird-to": `${pct}%`, "--bird-time": `${time}s` } as CSSProperties}
     >
       <div
-        className={`bird-travel ${running ? "" : "is-done"}`}
+        className={`bird-travel ${moving ? "" : "is-done"}`}
         onAnimationEnd={(e) => {
-          if (e.target === e.currentTarget) setRunning(false);
+          if (e.target === e.currentTarget) setPhase("idle");
         }}
       >
         <svg
           viewBox="0 0 44 40"
           width={width}
           height={(width * 40) / 44}
-          className={`absolute bottom-0 left-0 -translate-x-1/2 overflow-visible ${running ? "bird-running" : "bird-idle"}`}
+          className={`absolute bottom-0 left-0 -translate-x-1/2 overflow-visible ${moving ? "bird-running" : "bird-idle"} ${phase === "slowing" ? "bird-slowing" : ""}`}
           style={{ "--bird-hip": HIP[stage] } as CSSProperties}
         >
           {stage === "Starter" ? <Chick /> : stage === "Grower" ? <Grower /> : <Finisher />}

@@ -336,6 +336,18 @@
   transform-origin: 50% 100%;
   animation: bird-bob 0.13s ease-in-out infinite alternate;
 }
+/* Last stretch of the run: the travel decelerates, so the stride and bob slow
+   with it and the feet keep pace with the ground. */
+.bird-running.bird-slowing .bird-leg-a,
+.bird-running.bird-slowing .bird-leg-b {
+  animation-duration: 0.45s;
+}
+.bird-running.bird-slowing .bird-leg-b {
+  animation-delay: -0.45s;
+}
+.bird-running.bird-slowing .bird-body {
+  animation-duration: 0.225s;
+}
 @keyframes bird-stride {
   from { transform: rotate(-28deg); }
   to { transform: rotate(28deg); }
