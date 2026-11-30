@@ -309,8 +309,15 @@
   --bird-eye: oklch(0.22 0.01 60);
 }
 .bird-travel {
+  /* Starts one full width to the LEFT of the bar, with the bird on its right
+     edge: translated by --bird-to, its right edge (the bird) lands at that %
+     and the layer never reaches past the bar's right end (a layer starting at
+     the bar's left edge stuck out to the right and scrolled the page sideways). */
   position: absolute;
-  inset: 0;
+  top: 0;
+  bottom: 0;
+  left: -100%;
+  width: 100%;
   transform: translateX(var(--bird-to));
   /* Gets up to speed fast, keeps a steady pace, slows only near the end. */
   animation: bird-travel var(--bird-time, 4s) cubic-bezier(0.25, 0.4, 0.45, 1) both;

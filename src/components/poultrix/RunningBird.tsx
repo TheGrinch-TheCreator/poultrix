@@ -212,7 +212,7 @@ export function RunningBird({ stage, pct }: { stage: BirdStage; pct: number }) {
           viewBox="0 0 44 40"
           width={width}
           height={(width * 40) / 44}
-          className={`absolute bottom-0 left-0 -translate-x-1/2 overflow-visible ${moving ? "bird-running" : "bird-idle"} ${phase === "slowing" ? "bird-slowing" : ""}`}
+          className={`absolute bottom-0 left-full -translate-x-1/2 overflow-visible ${moving ? "bird-running" : "bird-idle"} ${phase === "slowing" ? "bird-slowing" : ""}`}
           style={{ "--bird-hip": HIP[stage] } as CSSProperties}
         >
           {stage === "Starter" ? <Chick /> : stage === "Grower" ? <Grower /> : <Finisher />}
