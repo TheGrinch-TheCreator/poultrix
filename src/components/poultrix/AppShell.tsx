@@ -48,6 +48,7 @@ const NAV = [
 
 const MOBILE = [
   { to: "/", label: "Home", icon: LayoutDashboard },
+  { to: "/flock", label: "Flock", icon: Bird },
   { to: "/feeding", label: "Feed", icon: Wheat },
   { to: "/environment", label: "Climate", icon: Thermometer },
   { to: "/ai-stage", label: "AI Stage", icon: ScanEye },
@@ -208,14 +209,14 @@ export function AppShell({ children }: { children: ReactNode }) {
         <StandardsOnboarding />
       </div>
 
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t bg-card lg:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t bg-card lg:hidden">
         {MOBILE.map(({ to, label, icon: Icon }) => {
           const on = to === "/" ? path === "/" : path.startsWith(to);
           return (
             <Link
               key={to}
               to={to}
-              className={`relative flex flex-col items-center gap-1 py-2.5 text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${on ? "text-primary" : "text-muted-foreground"}`}
+              className={`relative flex min-w-0 flex-col items-center gap-1 whitespace-nowrap py-2.5 text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${on ? "text-primary" : "text-muted-foreground"}`}
             >
               <Icon className="h-5 w-5" />
               {label}
