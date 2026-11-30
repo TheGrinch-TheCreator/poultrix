@@ -231,6 +231,169 @@
   }
 }
 
+/* ---------- Device "on" motion (Dashboard Devices card) ----------
+   State indication: each loop runs only while the device is on.
+   Transform/opacity only, so they stay on the compositor. */
+@utility device-spin {
+  animation: device-spin 1.6s linear infinite;
+}
+@keyframes device-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Fire: two flame layers breathing from the base at different rates, plus a
+   spark that rises and fades. Irregular steps so it never reads as a loop. */
+.fire-outer {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: fire-outer 1.1s ease-in-out infinite;
+}
+.fire-inner {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: fire-inner 0.7s ease-in-out infinite;
+}
+.fire-spark {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: fire-spark 1.6s ease-out infinite;
+}
+@keyframes fire-outer {
+  0%, 100% { transform: scale(1, 1) skewX(0deg); }
+  18% { transform: scale(0.96, 1.07) skewX(-2deg); }
+  37% { transform: scale(1.03, 0.95) skewX(1.5deg); }
+  55% { transform: scale(0.98, 1.1) skewX(2.5deg); }
+  76% { transform: scale(1.02, 0.97) skewX(-1deg); }
+}
+@keyframes fire-inner {
+  0%, 100% { transform: scale(1, 1); opacity: 0.95; }
+  30% { transform: scale(0.9, 1.14); opacity: 1; }
+  60% { transform: scale(1.06, 0.9); opacity: 0.8; }
+}
+@keyframes fire-spark {
+  0% { transform: translateY(0) scale(1); opacity: 0; }
+  15% { opacity: 1; }
+  100% { transform: translateY(-6px) scale(0.4); opacity: 0; }
+}
+
+/* Light: short rays travel outward from the bulb and fade, one after another. */
+.light-ray {
+  transform-box: fill-box;
+  opacity: 0;
+  animation: light-ray 1.8s ease-out infinite;
+}
+@keyframes light-ray {
+  0% { transform: translateY(1.5px); opacity: 0; }
+  25% { opacity: 1; }
+  100% { transform: translateY(-1.5px); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Still: the "on" colour and text carry the state; the bulb keeps steady rays. */
+  .device-spin, .fire-outer, .fire-inner, .fire-spark { animation: none; }
+  .fire-spark { opacity: 0; }
+  .light-ray { animation: none; opacity: 0.8; }
+}
+
+/* ---------- Growth Cycle: the flock's bird runs to today's batch day ----------
+   Runs once on arrival (state indication: where the batch is), then stands.
+   Transform-only. The travel is a full-width layer translated by a % of its
+   own width, so the % equals the position on the stage bar. */
+:root {
+  --bird-chick: oklch(0.89 0.16 96);
+  --bird-chick-shade: oklch(0.8 0.16 82);
+  --bird-feather: oklch(0.985 0.004 90);
+  --bird-feather-shade: oklch(0.82 0.015 80);
+  --bird-comb: oklch(0.58 0.2 27);
+  --bird-beak: oklch(0.76 0.15 65);
+  --bird-eye: oklch(0.22 0.01 60);
+}
+.bird-travel {
+  position: absolute;
+  inset: 0;
+  transform: translateX(var(--bird-to));
+  /* Gets up to speed fast, keeps a steady pace, slows only near the end. */
+  animation: bird-travel var(--bird-time, 4s) cubic-bezier(0.25, 0.4, 0.45, 1) both;
+}
+.bird-travel.is-done {
+  animation: none;
+}
+@keyframes bird-travel {
+  from { transform: translateX(0); }
+  to { transform: translateX(var(--bird-to)); }
+}
+/* While running: legs swing about the hip, the body bobs and leans forward. */
+.bird-running .bird-leg-a,
+.bird-running .bird-leg-b {
+  transform-box: view-box;
+  animation: bird-stride 0.26s ease-in-out infinite alternate;
+}
+.bird-running .bird-leg-b {
+  animation-delay: -0.26s;
+}
+.bird-running .bird-body {
+  transform-box: view-box;
+  transform-origin: 50% 100%;
+  animation: bird-bob 0.13s ease-in-out infinite alternate;
+}
+@keyframes bird-stride {
+  from { transform: rotate(-28deg); }
+  to { transform: rotate(28deg); }
+}
+@keyframes bird-bob {
+  from { transform: translateY(0) rotate(4deg); }
+  to { transform: translateY(-1.6px) rotate(6deg); }
+}
+/* Once it has arrived: a 7 s idle loop. It stands, looks up and around,
+   then tips forward and pecks the ground three times. It blinks on its own
+   rhythm so the two loops don't line up the same way every time. */
+.bird-idle .bird-body {
+  transform-box: view-box;
+  transform-origin: var(--bird-hip);
+  animation: bird-idle-body 7s ease-in-out infinite;
+}
+.bird-idle .bird-head {
+  transform-box: view-box;
+  animation: bird-idle-head 7s ease-in-out infinite;
+}
+.bird-eye {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: bird-blink 4.3s ease-in-out infinite;
+}
+@keyframes bird-idle-body {
+  0%, 52%, 90%, 100% { transform: rotate(0deg); }
+  58%, 82% { transform: rotate(28deg); }
+}
+@keyframes bird-idle-head {
+  0%, 14%, 52%, 92%, 100% { transform: rotate(0deg); }
+  /* look up, then glance back down */
+  20%, 27% { transform: rotate(-14deg); }
+  33%, 40% { transform: rotate(6deg); }
+  46% { transform: rotate(0deg); }
+  /* three pecks: the neck reaches down and the beak strikes the ground */
+  59% { transform: translate(1.5px, 10px) rotate(42deg); }
+  63% { transform: translate(1px, 5px) rotate(26deg); }
+  67% { transform: translate(1.5px, 10px) rotate(44deg); }
+  71% { transform: translate(1px, 5px) rotate(26deg); }
+  75% { transform: translate(1.5px, 10px) rotate(44deg); }
+  82% { transform: translate(0.5px, 3px) rotate(14deg); }
+}
+@keyframes bird-blink {
+  0%, 94%, 100% { transform: scaleY(1); }
+  97% { transform: scaleY(0.1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bird-travel { animation: none; }
+  .bird-idle .bird-body,
+  .bird-idle .bird-head,
+  .bird-eye { animation: none; }
+  .bird-running .bird-leg-a,
+  .bird-running .bird-leg-b,
+  .bird-running .bird-body { animation: none; }
+}
+
 /* ---------- Theme refinement ---------- */
 .dark { color-scheme: dark; }
 

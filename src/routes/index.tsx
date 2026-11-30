@@ -248,19 +248,20 @@ function Dashboard() {
             <Device
               on={connected && (hw?.fansOn ?? 0) > 0}
               icon={<Fan className="h-5 w-5" />}
+              motion="device-spin"
               label="Fans"
               value={!connected ? "—" : (hw?.fansOn ?? 0) > 0 ? `${hw?.fansOn} of 4 on` : "Off"}
             />
             <Device
               on={connected && (hw?.heatersOn ?? 0) > 0}
-              icon={<Flame className="h-5 w-5" />}
+              icon={<FireIcon on={connected && (hw?.heatersOn ?? 0) > 0} />}
               label={HEATING_NAME}
               detail={HEATING_DETAIL}
               value={!connected ? "—" : (hw?.heatersOn ?? 0) > 0 ? "On" : "Off"}
             />
             <Device
               on={connected && !!hw?.led}
-              icon={<Lightbulb className="h-5 w-5" />}
+              icon={<BulbIcon on={connected && !!hw?.led} />}
               label="Light"
               value={!connected ? "—" : hw?.led ? "On" : "Off"}
             />
@@ -667,14 +668,83 @@ function Stat({
   );
 }
 /** Green icon and tile while the Arduino reports the device on. */
+/** Heater icon: the same outline flame as when off, flickering like a real
+ *  fire when on (the flame stretches and leans from its base, a small inner
+ *  flame flickers faster, a spark rises off the tip). */
+function FireIcon({ on }: { on: boolean }) {
+  if (!on) return <Flame className="h-5 w-5" />;
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="h-5 w-5 overflow-visible"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path
+        className="fire-outer"
+        d="M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4"
+      />
+      <path
+        className="fire-inner"
+        strokeWidth={1.5}
+        d="M12 18.5a1.8 1.8 0 0 1-1.8-1.8c0-1.2.9-1.9 1.8-3.2.9 1.3 1.8 2 1.8 3.2a1.8 1.8 0 0 1-1.8 1.8z"
+      />
+      <circle className="fire-spark" cx="16" cy="4" r="0.6" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+// Rays above and beside the bulb: straight up, the two diagonals, the two sides.
+const RAY_ANGLES = [0, -45, 45, -90, 90];
+/** Light icon: the plain bulb when off; rays travel out from it when on. */
+function BulbIcon({ on }: { on: boolean }) {
+  if (!on) return <Lightbulb className="h-5 w-5" />;
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="h-5 w-5 overflow-visible"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5" />
+      <path d="M9 18h6" />
+      <path d="M10 22h4" />
+      {RAY_ANGLES.map((angle, i) => (
+        <g key={angle} transform={`rotate(${angle} 12 8)`}>
+          <line
+            className="light-ray"
+            x1="12"
+            y1="-0.5"
+            x2="12"
+            y2="-2.5"
+            strokeWidth={1.75}
+            style={{ animationDelay: `${i * 0.18}s` }}
+          />
+        </g>
+      ))}
+    </svg>
+  );
+}
+
 function Device({
   icon,
   label,
   detail,
   value,
   on,
+  motion,
 }: {
   icon: React.ReactNode;
+  /** Loop played on the icon while the device is on (see styles.css). */
+  motion?: "device-spin";
   label: string;
   detail?: string | undefined;
   value: string;
@@ -685,7 +755,9 @@ function Device({
       className={`rounded-xl border p-3 text-center transition-colors ${on ? "border-ok/40 bg-ok-soft" : "bg-surface"}`}
     >
       <div className={`flex justify-center ${on ? "text-ok-text" : "text-muted-foreground"}`}>
-        {icon}
+        <span aria-hidden="true" className={`inline-flex ${on && motion ? motion : ""}`}>
+          {icon}
+        </span>
       </div>
       <div className="mt-1 text-xs font-semibold">{label}</div>
       {detail && <div className="text-[11px] leading-tight text-muted-foreground">{detail}</div>}

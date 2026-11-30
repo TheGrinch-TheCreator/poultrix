@@ -3,6 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { Card, CardTitle, PageHeader, StageBadge, stageBar } from "@/components/poultrix/ui";
 import { StandardsBadge } from "@/components/poultrix/StandardsBadge";
 import { BatchDaySummary } from "@/components/poultrix/StageSchedule";
+import { RunningBird } from "@/components/poultrix/RunningBird";
 import { systemLink, useMissedPolls } from "@/components/poultrix/system-status";
 import { useAI, useHardware, stageName } from "@/lib/live-hardware";
 import { usePiResource } from "@/lib/live-endpoints";
@@ -124,6 +125,12 @@ function CyclePage() {
 
         {standards && span && (
           <div className="mt-5">
+            {/* The flock's bird (confirmed stage) stands at today's batch day. */}
+            {markerPct !== null && confirmed && (
+              <div className="relative h-12">
+                <RunningBird stage={confirmed} pct={markerPct} />
+              </div>
+            )}
             <div className="relative">
               <div className="flex h-9 overflow-hidden rounded-full" aria-hidden="true">
                 {STANDARD_STAGES.map((s) => {
@@ -139,13 +146,6 @@ function CyclePage() {
                   );
                 })}
               </div>
-              {markerPct !== null && (
-                <div
-                  className="absolute -top-1.5 h-12 w-1 -translate-x-1/2 rounded-full bg-foreground"
-                  style={{ left: `${markerPct}%` }}
-                  aria-hidden="true"
-                />
-              )}
             </div>
             <div className="mt-2 flex justify-between text-xs tabular-nums text-muted-foreground">
               <span>Day {firstDay}</span>
